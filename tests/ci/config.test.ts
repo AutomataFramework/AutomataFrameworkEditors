@@ -34,3 +34,9 @@ test("the flavor order is CPU only, cheapest first", () => {
 test("the start script's hash is printed for the record", () => {
   expect(createHash("sha256").update(start).digest("hex")).toMatch(/^[0-9a-f]{64}$/);
 });
+
+test("RunPod's own key in the pod's env never reaches a job", () => {
+  expect(start).toContain("compgen -e | grep -E '^RUNPOD_'");
+  expect(start).toContain("runuser -u runner -- env -i");
+  expect(readFileSync(".github/workflows/gate.yml", "utf8")).toContain("^(RUNPOD_|AE_JIT|AE_START)");
+});

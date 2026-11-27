@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # The owner runs this once, on their Mac, from a checkout of this repo. It makes the CI's GitHub
-# App, deploys the gate's Worker to the owner's Cloudflare account with its secrets, points this
-# repo's webhook at it, and stores what the Worker's own redeploys (gate-worker.yml) and the
-# Examples repo need. Safe to run again: it reuses what it made and never makes a second App.
+# App (installed on this repo only), deploys the gate's Worker to the owner's Cloudflare account with its secrets, points this
+# repo's webhook at it, and stores what the Worker's own redeploys (gate-worker.yml) need. Safe to run again: it reuses what it made and never makes a second App.
 #
 #   bash tools/ci/gate-worker/setup.sh
 #
@@ -14,7 +13,6 @@ export GH_PAGER=cat
 
 ORG=AutomataFramework
 REPO=$ORG/AutomataFrameworkEditors
-EXAMPLES=$ORG/AutomataFrameworkExamples
 KEEP="${XDG_CONFIG_HOME:-$HOME/.config}/automata"
 cd "$(dirname "$0")/../../.."
 WRANGLER=(corepack pnpm exec wrangler)
@@ -26,13 +24,13 @@ fail() {
   exit 1
 }
 
-step "1 of 9. Tools"
+step "1 of 8. Tools"
 gh auth status >/dev/null 2>&1 || fail "gh is not signed in: run gh auth login, then this again"
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' || fail "needs Node 24 or newer"
 corepack pnpm install --frozen-lockfile >/dev/null || fail "pnpm install failed (see above)"
 echo "ok"
 
-step "2 of 9. The CI's GitHub App (it starts the runners; it is made once)"
+step "2 of 8. The CI's GitHub App (it starts the runners; it is made once)"
 if [[ -s "$KEEP/ci-app.json" && -s "$KEEP/ci-app.pem" ]]; then
   echo "Already made: $(cat "$KEEP/ci-app.json")"
 else
@@ -41,24 +39,16 @@ fi
 APP_ID="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).id' "$KEEP/ci-app.json")"
 SLUG="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).slug' "$KEEP/ci-app.json")"
 
-step "3 of 9. Install the App on Editors and Examples"
-if ! node tools/ci/gate-worker/app.mjs check "$KEEP" "$REPO" "$EXAMPLES" >/dev/null 2>&1; then
-  echo "On the page that opens: choose \"Only select repositories\", pick AutomataFrameworkEditors and"
-  echo "AutomataFrameworkExamples, and press Install."
+step "3 of 8. Install the App on this repo only"
+if ! node tools/ci/gate-worker/app.mjs check "$KEEP" "$REPO" >/dev/null 2>&1; then
+  echo "On the page that opens: choose \"Only select repositories\", pick AutomataFrameworkEditors (only"
+  echo "that one), and press Install."
   open "https://github.com/apps/$SLUG/installations/new" 2>/dev/null || echo "Open https://github.com/apps/$SLUG/installations/new"
   read -rp "Press Enter once you have pressed Install: " _
 fi
-node tools/ci/gate-worker/app.mjs check "$KEEP" "$REPO" "$EXAMPLES" || fail "the App is not installed on both repos: run this again"
+node tools/ci/gate-worker/app.mjs check "$KEEP" "$REPO" || fail "the App is not installed on AutomataFrameworkEditors: run this again"
 
-step "4 of 9. The App for the Examples repo's GPU jobs"
-gh variable set AUTOMATA_CI_APP_ID --repo "$EXAMPLES" --body "$APP_ID"
-gh secret set AUTOMATA_CI_APP_KEY --repo "$EXAMPLES" <"$KEEP/ci-app.pem"
-# A first-time contributor's pull request waits for your approval before any job runs.
-gh api -X PUT "repos/$EXAMPLES/actions/permissions/fork-pr-contributor-approval" \
-  -f approval_policy=all_external_contributors >/dev/null
-echo "ok"
-
-step "5 of 9. The RunPod key for the Worker"
+step "4 of 8. The RunPod key for the Worker"
 echo "Paste the RunPod key you made for CI (automata-ci). If you no longer have it, make a new one with"
 echo "All permissions at https://www.runpod.io/console/user/settings and paste that."
 read -rsp "Paste the RunPod key, then press Enter: " RUNPOD_KEY
@@ -67,7 +57,7 @@ curl -fsS -o /dev/null -H @<(printf 'authorization: Bearer %s\n' "$RUNPOD_KEY") 
   fail "RunPod refused that key: make one with All permissions and run this again"
 echo "ok"
 
-step "6 of 9. Deploy the Worker to your Cloudflare account"
+step "5 of 8. Deploy the Worker to your Cloudflare account"
 "${WRANGLER[@]}" whoami >/dev/null 2>&1 || "${WRANGLER[@]}" login
 out="$("${WRANGLER[@]}" deploy --config "$CONFIG" 2>&1 | tee /dev/stderr)"
 URL="$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' <<<"$out" | head -n 1)"
@@ -83,7 +73,7 @@ printf '%s' "$RUNPOD_KEY" | "${WRANGLER[@]}" secret put RUNPOD_API_KEY --config 
 unset RUNPOD_KEY
 echo "Deployed to $URL with its four secrets."
 
-step "7 of 9. Cloudflare token for the Worker's own redeploys from main (asked once)"
+step "6 of 8. Cloudflare token for the Worker's own redeploys from main (asked once)"
 if gh secret list --repo "$REPO" | cut -f1 | grep -qx CLOUDFLARE_API_TOKEN; then
   echo "Already stored."
 else
@@ -104,13 +94,13 @@ fi
 gh variable set GATE_WORKER_URL --repo "$REPO" --body "$URL"
 gh secret set GATE_WEBHOOK_SECRET --repo "$REPO" <"$KEEP/gate-webhook-secret"
 
-step "8 of 9. Check: every call the Worker makes is allowed (nothing is made or spent)"
+step "7 of 8. Check: every call the Worker makes is allowed (nothing is made or spent)"
 sig="sha256=$(printf '{}' | openssl dgst -sha256 -hmac "$(cat "$KEEP/gate-webhook-secret")" -r | cut -d' ' -f1)"
 answer="$(curl -sS -X POST -H "x-hub-signature-256: $sig" --data '{}' "$URL/preflight")"
 echo "$answer"
 [[ "$answer" == ok:* ]] || fail "the Worker cannot make every call it needs (named above): fix that key and run this again"
 
-step "9 of 9. This repo's webhook, and GitHub's ping"
+step "8 of 8. This repo's webhook, and GitHub's ping"
 id="$(gh api "repos/$REPO/hooks" --jq ".[] | select(.config.url == \"$URL\") | .id")"
 # The body goes on stdin, so the secret is never on a command line.
 body() {

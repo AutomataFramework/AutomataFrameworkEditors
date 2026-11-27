@@ -22,7 +22,10 @@ mkdir -p "$SECRET"
 read -ra jits <<<"${AE_JIT:?AE_JIT is missing}"
 for i in "${!jits[@]}"; do printf '%s' "${jits[$i]}" >"$SECRET/jit-$i"; done
 count=${#jits[@]}
+# RunPod puts its own RUNPOD_API_KEY (and other RUNPOD_* values) in every pod's environment
+# (measured 2026-11-27 by the Examples thread): they leave too. Each runner also starts from env -i.
 unset jits AE_JIT AE_START
+for v in $(compgen -e | grep -E '^RUNPOD_'); do unset "$v"; done
 umask 022
 
 # Jobs run as `runner`, never as root, which could read the files above.

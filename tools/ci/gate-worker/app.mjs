@@ -13,7 +13,7 @@ import { join } from "node:path";
 const PORT = 47613;
 
 const manifest = (org) => ({
-  name: `${org} CI`,
+  name: `${org} Editors CI`,
   url: "https://automataframework.com",
   hook_attributes: { url: "https://automataframework.com", active: false },
   redirect_url: `http://127.0.0.1:${PORT}/done`,

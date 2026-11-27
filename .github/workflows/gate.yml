@@ -29,6 +29,12 @@ jobs:
     timeout-minutes: 20
     permissions: { contents: read }
     steps:
+      - name: No key reaches this job
+        run: |
+          if env | grep -q -E '^(RUNPOD_|AE_JIT|AE_START)'; then echo "::error::a RunPod or runner value is in this job's env"; exit 1; fi
+          for f in /proc/1/environ /root/ae-secret/jit-0; do
+            if cat "$f" >/dev/null 2>&1; then echo "::error::the job can read $f"; exit 1; fi
+          done
       - name: Which machine this is
         run: |
           echo "$(nproc) cores, $(lscpu | sed -n 's/^Model name: *//p'), node $(node -v)"
