@@ -267,6 +267,65 @@ export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   return reply(200, gone.length ? `stopped ${gone.join(" ")}` : `${mine.length} pod(s) still in use`);
 };
 
+/** A call the Worker makes, tried at each deploy with its own keys (`preflight`). */
+interface Check {
+  api: "runpod" | "github";
+  method: string;
+  path: string;
+  /** A read must answer 200. A write is sent so it cannot act: any answer but 401 or 403 passes. */
+  read: boolean;
+}
+
+export const PREFLIGHT = (repo: string): Check[] => [
+  { api: "runpod", method: "GET", path: "/v2/pods", read: true },
+  { api: "runpod", method: "POST", path: "/v2/pods", read: false },
+  { api: "runpod", method: "DELETE", path: "/v2/pods/ae-preflight-none", read: false },
+  { api: "github", method: "GET", path: `/repos/${repo}/actions/runs?per_page=1`, read: true },
+  { api: "github", method: "GET", path: `/repos/${repo}/actions/runs/0`, read: false },
+  { api: "github", method: "GET", path: `/repos/${repo}/actions/runners?per_page=1`, read: true },
+  { api: "github", method: "POST", path: `/repos/${repo}/actions/runners/generate-jitconfig`, read: false },
+  { api: "github", method: "DELETE", path: `/repos/${repo}/actions/runners/0`, read: false },
+  { api: "github", method: "POST", path: `/repos/${repo}/actions/runs/0/cancel`, read: false },
+  {
+    api: "github",
+    method: "POST",
+    path: `/repos/${repo}/statuses/0000000000000000000000000000000000000000`,
+    read: false,
+  },
+];
+
+/**
+ * The deploy's key check (games kit: every outside credential gets a preflight at deploy time):
+ * every call the Worker makes, with its own keys, creating and spending nothing. 200 when all are
+ * allowed, 503 naming each refused one. The request is signed with the webhook secret.
+ */
+export const preflight = async (
+  input: { signature: string | null; body: string },
+  env: Env,
+  deps: Deps,
+): Promise<Reply> => {
+  if (!(await verify(env.WEBHOOK_SECRET, input.body, input.signature))) return reply(401, "bad signature");
+  const refused: string[] = [];
+  const rp = runpod(deps.fetch, env.RUNPOD_API_KEY);
+  const gh = await github(deps.fetch, env.APP_ID, env.APP_PRIVATE_KEY, env.REPO, deps.now()).catch((err: unknown) => {
+    refused.push(`the GitHub App's token (${err instanceof Error ? err.message : String(err)})`);
+    return undefined;
+  });
+  const checks = PREFLIGHT(env.REPO);
+  for (const c of checks) {
+    const call = c.api === "runpod" ? rp : gh;
+    if (!call) continue;
+    const r = await call(c.method, c.path, c.method === "POST" ? {} : undefined);
+    if (c.read ? r.status !== 200 : r.status === 401 || r.status === 403)
+      refused.push(`${c.method} ${c.path} answered ${r.status}`);
+  }
+  const cap = Number(env.MONTH_CAP_USD);
+  if (!(Number.isFinite(cap) && cap > 0)) refused.push(`MONTH_CAP_USD is not a positive number: ${env.MONTH_CAP_USD}`);
+  return refused.length
+    ? reply(503, `refused: ${refused.join("; ")}`)
+    : reply(200, `ok: ${checks.length} calls allowed`);
+};
+
 /** The month a time falls in, as the ledger keys it. */
 export const monthOf = (t: number) => new Date(t).toISOString().slice(0, 7);
 

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { handle, MAX_POD_MS, MAX_PODS, storeLedger, sweep } from "../../tools/ci/gate-worker/gate.ts";
+import {
+  handle,
+  MAX_POD_MS,
+  MAX_PODS,
+  preflight,
+  PREFLIGHT,
+  storeLedger,
+  sweep,
+} from "../../tools/ci/gate-worker/gate.ts";
 import { delivery, depsOf, envOf, memoryStore, queued, REPO, STARTER, world } from "./fakes.ts";
 
 const T0 = Date.parse("2026-11-27T04:00:00Z");
@@ -250,5 +258,49 @@ describe("the ledger", () => {
     expect(await ledger.spent(T0 + 10 * 3_600_000)).toBeCloseTo(0.5, 6);
     // A new month starts at zero.
     expect(await ledger.spent(Date.parse("2026-12-02T00:00:00Z"))).toBe(0);
+  });
+});
+
+describe("the deploy's key check", () => {
+  test("passes when every call the Worker makes is allowed, and makes nothing", async () => {
+    const env = await envOf();
+    const w = world();
+    const d = await delivery(env, "preflight", {});
+    const out = await preflight(d, env, depsOf(w, { t: T0 }));
+    expect(out).toEqual({ status: 200, text: `ok: ${PREFLIGHT(REPO).length} calls allowed` });
+    expect(w.pods).toHaveLength(0);
+  });
+
+  test("names each call a key may not make", async () => {
+    const env = await envOf();
+    const w = world({ forbid: ["POST /v2/pods", `DELETE /repos/${REPO}/actions/runners/0`] });
+    const out = await preflight(await delivery(env, "preflight", {}), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    expect(out.text).toContain("POST /v2/pods answered 403");
+    expect(out.text).toContain("actions/runners/0 answered 403");
+  });
+
+  test("an unsigned request is refused", async () => {
+    const env = await envOf();
+    const out = await preflight({ signature: null, body: "{}" }, env, depsOf(world(), { t: T0 }));
+    expect(out.status).toBe(401);
+  });
+
+  test("every call the gate's code makes is in the check", () => {
+    const src = Bun.file("tools/ci/gate-worker/gate.ts");
+    return src.text().then((text) => {
+      const code = text.slice(0, text.indexOf("export const PREFLIGHT"));
+      const calls = [...code.matchAll(/(?:gh|rp)(?:<[^>]+>)?\("(GET|POST|DELETE)", `([^`]+)`/g)].map(
+        (m) => `${m[1]} ${m[2]}`,
+      );
+      expect(calls.length).toBeGreaterThan(5);
+      const checked = PREFLIGHT("${env.REPO}").map((c) => `${c.method} ${c.path}`);
+      const shape = (s: string) =>
+        s
+          .replace(/\$\{[^}]+\}/g, "X")
+          .replace(/\?.*$/, "")
+          .replace(/\/(0+|ae-preflight-none)(?=\/|$)/g, "/X");
+      for (const c of calls) expect(checked.map(shape), c).toContain(shape(c));
+    });
   });
 });

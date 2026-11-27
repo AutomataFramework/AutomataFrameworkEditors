@@ -42,6 +42,8 @@ export interface Seen {
 export interface World {
   pods: { id: string; name: string; createdAt: string; costPerHr?: number }[];
   runs: Record<string, { event: string; status: string; head_sha: string; head_repository: { full_name: string } }>;
+  /** Paths (method and path) that answer 403, as a key that lacks a permission would. */
+  forbid: string[];
   /** Flavors RunPod refuses, with the status it answers. */
   refuse: Record<string, number>;
   seen: Seen[];
@@ -58,6 +60,7 @@ export const world = (over: Partial<World> = {}): World => ({
     },
   },
   refuse: {},
+  forbid: [],
   seen: [],
   ...over,
 });
@@ -74,6 +77,7 @@ export const fakeFetch = (w: World, now: () => number) => {
     const auth = String((init.headers as Record<string, string>)?.authorization ?? "");
     w.seen.push({ method, url: input, body, auth });
     const p = url.pathname;
+    if (w.forbid.includes(`${method} ${p}`)) return json(403, { message: "Resource not accessible" });
     if (url.host === "api.github.com") {
       if (p === `/repos/${REPO}/installation`) return json(200, { id: 9 });
       if (p === "/app/installations/9/access_tokens") return json(201, { token: "inst-token" });
@@ -82,7 +86,11 @@ export const fakeFetch = (w: World, now: () => number) => {
         const r = w.runs[run[1] ?? ""];
         return r ? json(200, r) : json(404, { message: "Not Found" });
       }
+      if (p.endsWith("/actions/runs") && method === "GET") return json(200, { workflow_runs: [] });
+      if (p.endsWith("/actions/runners") && method === "GET") return json(200, { runners: [] });
+      if (p.endsWith("/runs/0/cancel")) return json(404, {});
       if (p.endsWith("/cancel")) return json(202, {});
+      if (p.endsWith("/actions/runners/generate-jitconfig") && !body?.name) return json(422, { message: "name" });
       if (p.endsWith("/actions/runners/generate-jitconfig")) {
         const id = nextRunner++;
         return json(201, { runner: { id }, encoded_jit_config: `jit-${id}` });
@@ -92,6 +100,7 @@ export const fakeFetch = (w: World, now: () => number) => {
     }
     if (url.host === "api.runpod.io") {
       if (p === "/v2/pods" && method === "GET") return json(200, { pods: w.pods });
+      if (p === "/v2/pods" && method === "POST" && !body?.name) return json(400, { error: "name" });
       if (p === "/v2/pods" && method === "POST") {
         const flavor = body?.cpu?.id as string;
         if (w.refuse[flavor]) return json(w.refuse[flavor] ?? 500, { error: "no stock" });

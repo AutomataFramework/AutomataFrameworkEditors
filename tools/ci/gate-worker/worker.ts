@@ -1,7 +1,7 @@
 // The Cloudflare Worker's entry. First deployed by tools/ci/gate-worker/setup.sh; after that,
 // .github/workflows/gate-worker.yml redeploys it whenever main changes tools/ci, so it runs main's copy.
 import startScript from "../pod-start.sh";
-import { handle, storeLedger, sweep, type Deps, type Env, type Ledger } from "./gate.ts";
+import { handle, preflight, storeLedger, sweep, type Deps, type Env, type Ledger } from "./gate.ts";
 
 interface Storage {
   get<T>(key: string): Promise<T | undefined>;
@@ -66,15 +66,13 @@ const depsOf = (env: WorkerEnv): Deps => ({
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     if (request.method !== "POST") return new Response("the Automata Editors CI gate\n");
-    const out = await handle(
-      {
-        event: request.headers.get("x-github-event"),
-        signature: request.headers.get("x-hub-signature-256"),
-        body: await request.text(),
-      },
-      env,
-      depsOf(env),
-    ).catch((err: unknown) => ({
+    const signature = request.headers.get("x-hub-signature-256");
+    const body = await request.text();
+    const work =
+      new URL(request.url).pathname === "/preflight"
+        ? preflight({ signature, body }, env, depsOf(env))
+        : handle({ event: request.headers.get("x-github-event"), signature, body }, env, depsOf(env));
+    const out = await work.catch((err: unknown) => ({
       status: 500,
       text: err instanceof Error ? err.message : String(err),
     }));
