@@ -13,8 +13,9 @@ REPO = "AutomataFramework/AutomataFrameworkEditors"
 # node:24-bookworm, pinned by digest (read from Docker Hub on 2026-11-27). The runner is
 # downloaded at start and checked against its SHA-256 (pod-start.sh).
 IMAGE = "docker.io/library/node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623"
-# The games kit's default CI cap, until the owner sets the real one on slice 0's cost card.
-MONTH_CAP_USD = "50"
+# Half of the one $50 a month the roadmap gives Editors and Examples CI together: RunPod's billing
+# cannot be split by pod name, so each gate caps its own pods (Examples: $25 for ax-ci-*).
+MONTH_CAP_USD = "25"
 
 # Every ten minutes: delete pods whose run has ended (gate.ts sweep).
 [triggers]
