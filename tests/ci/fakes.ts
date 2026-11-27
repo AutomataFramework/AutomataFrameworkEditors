@@ -95,8 +95,8 @@ export const fakeFetch = (w: World, now: () => number) => {
       }
       if (p.endsWith("/actions/runs") && method === "GET") return json(200, { workflow_runs: [] });
       if (p.endsWith("/actions/runners") && method === "GET") return json(200, { runners: w.runners });
-      if (p.endsWith("/runs/0/cancel")) return json(404, {});
-      if (p.endsWith("/cancel")) return json(202, {});
+      if (p.endsWith("/runs/0/force-cancel")) return json(404, {});
+      if (p.endsWith("/force-cancel")) return json(202, {});
       if (p.endsWith("/actions/runners/generate-jitconfig") && !body?.name) return json(422, { message: "name" });
       if (p.endsWith("/actions/runners/generate-jitconfig")) {
         const id = nextRunner++;

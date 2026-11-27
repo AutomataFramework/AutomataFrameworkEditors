@@ -113,7 +113,7 @@ describe("refusals", () => {
     expect(posts(w, "/generate-jitconfig")).toHaveLength(0);
     expect(posts(w, "/v2/pods")).toHaveLength(0);
     expect(posts(w, "/statuses/sha77")).toHaveLength(1);
-    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/force-cancel")).toHaveLength(1);
   });
 
   test("past the month's cap no pod starts", async () => {
@@ -125,7 +125,7 @@ describe("refusals", () => {
     expect(out.status).toBe(503);
     expect(out.text).toContain("cap");
     expect(posts(w, "/v2/pods")).toHaveLength(0);
-    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/force-cancel")).toHaveLength(1);
   });
 
   test("a cap that is not a number starts nothing", async () => {
@@ -156,7 +156,7 @@ describe("refusals", () => {
     expect(out.status).toBe(503);
     const deletes = w.seen.filter((s) => s.method === "DELETE" && s.url.includes("/actions/runners/"));
     expect(deletes).toHaveLength(3);
-    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/force-cancel")).toHaveLength(1);
   });
 
   test("falls back to the next flavor when the first has no stock", async () => {
@@ -360,14 +360,14 @@ describe("audit round 1 fixes", () => {
     const second = w.pods[0]?.name ?? "";
     expect(second).not.toBe(first);
     expect(w.runners.map((r) => r.name)).toEqual([1, 2, 3].map((i) => `${second}-${i}`));
-    expect(posts(w, "/cancel")).toHaveLength(0);
+    expect(posts(w, "/force-cancel")).toHaveLength(0);
 
     clock.t += ONLINE_MS + 60_000;
     const again = await sweep(env, deps);
     expect(w.pods).toHaveLength(0);
     expect(w.runners).toHaveLength(0);
     expect(posts(w, "/v2/pods")).toHaveLength(2);
-    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/force-cancel")).toHaveLength(1);
     const status = posts(w, "/statuses/sha77").at(-1)?.body as { state: string; description: string };
     expect(status.state).toBe("failure");
     expect(status.description).toContain(second);
@@ -427,6 +427,23 @@ describe("audit round 2 fixes", () => {
     expect(out.text).toContain("self-hosted");
     expect(w.pods).toHaveLength(0);
     expect(w.runners).toHaveLength(0);
-    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/force-cancel")).toHaveLength(1);
   });
+});
+
+test("a refusal force-cancels the run and never sends a plain cancel", async () => {
+  const env = await envOf();
+  const w = world({
+    runs: {
+      "77": {
+        event: "pull_request",
+        status: "queued",
+        head_sha: "sha77",
+        head_repository: { full_name: "someone/fork" },
+      },
+    },
+  });
+  await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+  const sent = w.seen.filter((s) => s.method === "POST" && /\/actions\/runs\/77\//.test(s.url));
+  expect(sent.map((s) => new URL(s.url).pathname.split("/").at(-1))).toEqual(["force-cancel"]);
 });

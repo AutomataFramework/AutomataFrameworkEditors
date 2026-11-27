@@ -137,7 +137,9 @@ const refuse = async (gh: Call, env: Env, run: string, sha: string, why: string)
     context: "ci-pods",
     description: why.slice(0, 140),
   }).catch(() => undefined);
-  await gh("POST", `/repos/${env.REPO}/actions/runs/${run}/cancel`).catch(() => undefined);
+  // A force-cancel: a plain cancel can leave a job queued with no runner, which holds the pull
+  // request's concurrency group, so every later run waits with no jobs (seen on 2026-11-27).
+  await gh("POST", `/repos/${env.REPO}/actions/runs/${run}/force-cancel`).catch(() => undefined);
   return reply(503, `refused: ${why}`);
 };
 
@@ -343,7 +345,7 @@ export const PREFLIGHT = (repo: string): Check[] => [
   { api: "github", method: "GET", path: `/repos/${repo}/actions/runners?per_page=1`, read: true },
   { api: "github", method: "POST", path: `/repos/${repo}/actions/runners/generate-jitconfig`, read: false },
   { api: "github", method: "DELETE", path: `/repos/${repo}/actions/runners/0`, read: false },
-  { api: "github", method: "POST", path: `/repos/${repo}/actions/runs/0/cancel`, read: false },
+  { api: "github", method: "POST", path: `/repos/${repo}/actions/runs/0/force-cancel`, read: false },
   {
     api: "github",
     method: "POST",

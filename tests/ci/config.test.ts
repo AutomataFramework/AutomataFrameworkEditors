@@ -40,3 +40,14 @@ test("RunPod's own key in the pod's env never reaches a job", () => {
   expect(start).toContain("runuser -u runner -- env -i");
   expect(readFileSync(".github/workflows/gate.yml", "utf8")).toContain("^(RUNPOD_|AE_JIT|AE_START)");
 });
+
+test("the cap is Editors' $25 share of the $50 a month shared with Examples", () => {
+  expect(/^MONTH_CAP_USD = "([^"]+)"$/m.exec(toml)?.[1]).toBe("25");
+});
+
+test("first-time setup is over: rules files and other code travel in separate pull requests", () => {
+  const rules = JSON.parse(readFileSync(".claude/hooks/rules.json", "utf8")) as {
+    ruleMix: { firstTimeSetup: boolean };
+  };
+  expect(rules.ruleMix.firstTimeSetup).toBe(false);
+});
