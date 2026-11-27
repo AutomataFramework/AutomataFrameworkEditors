@@ -29,3 +29,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      # Every call the Worker makes, with its own keys (games kit: a preflight at every deploy).
+      - name: The Worker's keys can make every call it makes
+        env:
+          URL: ${{ vars.GATE_WORKER_URL }}
+          SECRET: ${{ secrets.GATE_WEBHOOK_SECRET }}
+        run: |
+          sig="sha256=$(printf '{}' | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1)"
+          answer="$(curl -sS -X POST -H "x-hub-signature-256: $sig" --data '{}' "$URL/preflight")"
+          echo "$answer"
+          [[ "$answer" == ok:* ]] || { echo "::error::$answer"; exit 1; }
