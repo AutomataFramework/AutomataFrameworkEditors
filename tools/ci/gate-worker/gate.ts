@@ -181,7 +181,7 @@ const start = async (s: Starter, env: Env, deps: Deps): Promise<Reply> => {
     for (const name of names) {
       const r = ok(
         "POST generate-jitconfig",
-        await gh<{ runner: { id: number }; encoded_jit_config: string }>(
+        await gh<{ runner: { id: number; labels?: { name: string }[] }; encoded_jit_config: string }>(
           "POST",
           `/repos/${env.REPO}/actions/runners/generate-jitconfig`,
           // Never `self-hosted`: only a job asking for this run's own label can take these runners.
@@ -189,6 +189,9 @@ const start = async (s: Starter, env: Env, deps: Deps): Promise<Reply> => {
         ),
       );
       made.push({ id: r.runner.id, jit: r.encoded_jit_config });
+      // GitHub may add default labels such as `self-hosted`: then any job could take this runner.
+      const extra = (r.runner.labels ?? []).map((l) => l.name).filter((l) => l !== s.label && l !== s.countLabel);
+      if (extra.length) throw new Error(`GitHub gave runner ${name} labels it was not asked for: ${extra.join(" ")}`);
     }
     const failures: string[] = [];
     for (const flavor of FLAVORS) {
@@ -250,10 +253,6 @@ const ended = async (event: JobEvent, env: Env, deps: Deps): Promise<Reply> => {
   return reply(200, gone.length ? `stopped ${gone.join(" ")}` : "no pod to stop");
 };
 
-/**
- * Every ten minutes (the Worker's cron): deletes the gate's pods whose run has ended, or that are
- * older than any run. A delivery GitHub never sent would otherwise leave a pod billing for good.
- */
 interface Runner {
   id: number;
   name: string;
@@ -269,7 +268,8 @@ const revive = async (pod: Pod, run: Run, runners: Runner[], gh: Call, rp: Call,
   const own = runners.filter((r) => r.name.startsWith(`${pod.name}-`));
   if (!own.length || own.some((r) => r.status === "online")) return null;
   const { run: id, attempt } = runOf(pod.name) ?? { run: "", attempt: "" };
-  await remove(rp, pod, deps);
+  // A refused delete leaves the runners and the claim alone, so the next sweep tries again.
+  if (!(await remove(rp, pod, deps))) return `could not delete ${pod.name}; retrying next sweep`;
   for (const r of own) await gh("DELETE", `/repos/${env.REPO}/actions/runners/${r.id}`).catch(() => undefined);
   if (!(await deps.ledger.claim(`replace:${id}-${attempt}`))) {
     const names = own.map((r) => r.name).join(" ");
@@ -284,6 +284,10 @@ const revive = async (pod: Pod, run: Run, runners: Runner[], gh: Call, rp: Call,
   return `replaced ${pod.name}, whose runners never came online: ${out.text}`;
 };
 
+/**
+ * Every ten minutes (the Worker's cron): deletes the gate's pods whose run has ended, or that are
+ * older than any run. A delivery GitHub never sent would otherwise leave a pod billing for good.
+ */
 export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   const rp = runpod(deps.fetch, env.RUNPOD_API_KEY);
   const pods = await allPods(rp);

@@ -44,6 +44,8 @@ export interface World {
   runners: { id: number; name: string; status: string }[];
   /** The pod create answers with no `cost`, as an answer without RunPod's price would. */
   unpriced?: boolean;
+  /** Labels GitHub adds to every just-in-time runner on its own. */
+  addLabels: string[];
   runs: Record<string, { event: string; status: string; head_sha: string; head_repository: { full_name: string } }>;
   /** Paths (method and path) that answer 403, as a key that lacks a permission would. */
   forbid: string[];
@@ -55,6 +57,7 @@ export interface World {
 export const world = (over: Partial<World> = {}): World => ({
   pods: [],
   runners: [],
+  addLabels: [],
   runs: {
     "77": {
       event: "pull_request",
@@ -98,7 +101,8 @@ export const fakeFetch = (w: World, now: () => number) => {
       if (p.endsWith("/actions/runners/generate-jitconfig")) {
         const id = nextRunner++;
         w.runners.push({ id, name: body.name, status: "offline" });
-        return json(201, { runner: { id }, encoded_jit_config: `jit-${id}` });
+        const labels = [...w.addLabels, ...(body.labels as string[])].map((name) => ({ name }));
+        return json(201, { runner: { id, labels }, encoded_jit_config: `jit-${id}` });
       }
       if (/\/actions\/runners\/\d+$/.test(p) && method === "DELETE") {
         w.runners = w.runners.filter((r) => `${r.id}` !== p.split("/").at(-1));

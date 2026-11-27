@@ -392,3 +392,41 @@ describe("audit round 1 fixes", () => {
     expect(posts(w, "/v2/pods")).toHaveLength(1);
   });
 });
+
+describe("audit round 2 fixes", () => {
+  test("a refused delete during a replace is tried again next sweep, and the run is still replaced", async () => {
+    const env = await envOf();
+    const w = world({
+      runs: {
+        "77": { event: "pull_request", status: "in_progress", head_sha: "sha77", head_repository: { full_name: REPO } },
+      },
+    });
+    const clock = { t: T0 };
+    const deps = depsOf(w, clock);
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    const first = w.pods[0]?.name ?? "";
+    w.forbid = ["DELETE /v2/pods/pod1"];
+    clock.t = T0 + ONLINE_MS + 60_000;
+    const out = await sweep(env, deps);
+    expect(out.text).toContain(`could not delete ${first}`);
+    expect(w.runners).toHaveLength(3);
+    w.forbid = [];
+    clock.t += 10 * 60_000;
+    const again = await sweep(env, deps);
+    expect(again.text).toContain(`replaced ${first}`);
+    expect(w.pods).toHaveLength(1);
+    expect(w.pods[0]?.name).not.toBe(first);
+    expect(w.runners).toHaveLength(3);
+  });
+
+  test("a runner GitHub gives a label it was not asked for (self-hosted) is deleted and the run cancelled", async () => {
+    const env = await envOf();
+    const w = world({ addLabels: ["self-hosted"] });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    expect(out.text).toContain("self-hosted");
+    expect(w.pods).toHaveLength(0);
+    expect(w.runners).toHaveLength(0);
+    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+  });
+});
