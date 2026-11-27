@@ -1,0 +1,254 @@
+import { describe, expect, test } from "bun:test";
+import { handle, MAX_POD_MS, MAX_PODS, storeLedger, sweep } from "../../tools/ci/gate-worker/gate.ts";
+import { delivery, depsOf, envOf, memoryStore, queued, REPO, STARTER, world } from "./fakes.ts";
+
+const T0 = Date.parse("2026-11-27T04:00:00Z");
+
+const posts = (w: ReturnType<typeof world>, pathEnd: string) =>
+  w.seen.filter((s) => s.method === "POST" && new URL(s.url).pathname.endsWith(pathEnd));
+
+describe("a starter job", () => {
+  test("starts one pod holding one runner per job, with main's start script", async () => {
+    const env = await envOf();
+    const w = world();
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(201);
+    const jit = posts(w, "/generate-jitconfig");
+    expect(jit).toHaveLength(3);
+    expect(jit.every((j) => JSON.stringify((j.body as { labels: string[] }).labels) === JSON.stringify(STARTER))).toBe(
+      true,
+    );
+    const pod = posts(w, "/v2/pods");
+    expect(pod).toHaveLength(1);
+    const body = pod[0]?.body as {
+      name: string;
+      image: string;
+      env: Record<string, string>;
+      cpu: { id: string };
+    };
+    expect(body.name).toStartWith("ae-ci-77-1-");
+    expect(body.image).toBe(env.IMAGE);
+    expect(body.env["AE_JIT"]).toBe("jit-1 jit-2 jit-3");
+    expect(atob(body.env["AE_START"] ?? "")).toBe("#!/usr/bin/env bash\necho start\n");
+    // No key of the gate reaches the pod.
+    expect(JSON.stringify(body)).not.toContain(env.RUNPOD_API_KEY);
+    expect(JSON.stringify(body)).not.toContain("inst-token");
+    expect(pod[0]?.auth).toBe(`Bearer ${env.RUNPOD_API_KEY}`);
+  });
+
+  test("a second delivery for the same run starts nothing", async () => {
+    const env = await envOf();
+    const w = world();
+    const deps = depsOf(w, { t: T0 });
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    const again = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    expect(again.status).toBe(200);
+    expect(posts(w, "/v2/pods")).toHaveLength(1);
+  });
+
+  test("a job without the count label starts nothing", async () => {
+    const env = await envOf();
+    const w = world();
+    const out = await handle(
+      await delivery(env, "workflow_job", queued(["self-hosted", "ae-ci-77-1"])),
+      env,
+      depsOf(w, { t: T0 }),
+    );
+    expect(out.status).toBe(202);
+    expect(w.seen).toHaveLength(0);
+  });
+
+  test("a label naming another run is refused", async () => {
+    const env = await envOf();
+    const w = world();
+    const out = await handle(
+      await delivery(env, "workflow_job", queued(["self-hosted", "ae-ci-5-1", "ae-ci-n3"])),
+      env,
+      depsOf(w, { t: T0 }),
+    );
+    expect(out.status).toBe(400);
+    expect(w.seen).toHaveLength(0);
+  });
+
+  test("a bad signature is refused before anything is read", async () => {
+    const env = await envOf();
+    const w = world();
+    const d = await delivery(env, "workflow_job", queued(STARTER));
+    const out = await handle({ ...d, signature: `sha256=${"0".repeat(64)}` }, env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(401);
+    expect(w.seen).toHaveLength(0);
+  });
+
+  test("another repository's job is ignored", async () => {
+    const env = await envOf();
+    const w = world();
+    const job = { ...queued(STARTER), repository: { full_name: "someone/else" } };
+    const out = await handle(await delivery(env, "workflow_job", job), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(202);
+    expect(w.seen).toHaveLength(0);
+  });
+});
+
+describe("refusals", () => {
+  test("a fork's run gets no pod and no runner, and is cancelled with a reason on its commit", async () => {
+    const env = await envOf();
+    const w = world({
+      runs: {
+        "77": {
+          event: "pull_request",
+          status: "queued",
+          head_sha: "sha77",
+          head_repository: { full_name: "stranger/fork" },
+        },
+      },
+    });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    expect(posts(w, "/generate-jitconfig")).toHaveLength(0);
+    expect(posts(w, "/v2/pods")).toHaveLength(0);
+    expect(posts(w, "/statuses/sha77")).toHaveLength(1);
+    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+  });
+
+  test("past the month's cap no pod starts", async () => {
+    const env = await envOf({ MONTH_CAP_USD: "1" });
+    const w = world();
+    const store = memoryStore();
+    await store.put("spent:2026-11", 1.5);
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }, store));
+    expect(out.status).toBe(503);
+    expect(out.text).toContain("cap");
+    expect(posts(w, "/v2/pods")).toHaveLength(0);
+    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+  });
+
+  test("a cap that is not a number starts nothing", async () => {
+    const env = await envOf({ MONTH_CAP_USD: "fifty" });
+    const w = world();
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    expect(posts(w, "/v2/pods")).toHaveLength(0);
+  });
+
+  test(`no more than ${MAX_PODS} CI pods are alive at once`, async () => {
+    const env = await envOf();
+    const pods = Array.from({ length: MAX_PODS }, (_, i) => ({
+      id: `p${i}`,
+      name: `ae-ci-${i}-1-x`,
+      createdAt: new Date(T0).toISOString(),
+    }));
+    const w = world({ pods });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    expect(posts(w, "/v2/pods")).toHaveLength(0);
+  });
+
+  test("when no flavor has stock, the runners made for it are deleted and the run is cancelled", async () => {
+    const env = await envOf();
+    const w = world({ refuse: { cpu3c: 500, cpu3g: 500, cpu5c: 500 } });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(503);
+    const deletes = w.seen.filter((s) => s.method === "DELETE" && s.url.includes("/actions/runners/"));
+    expect(deletes).toHaveLength(3);
+    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+  });
+
+  test("falls back to the next flavor when the first has no stock", async () => {
+    const env = await envOf();
+    const w = world({ refuse: { cpu3c: 500 } });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    expect(out.status).toBe(201);
+    expect(out.text).toContain("cpu3g");
+  });
+});
+
+describe("a run's end", () => {
+  test("deletes that run's pod only and books what it cost", async () => {
+    const env = await envOf();
+    const clock = { t: T0 };
+    const w = world({
+      pods: [{ id: "other", name: "ruken-runner", createdAt: new Date(T0).toISOString() }],
+    });
+    const store = memoryStore();
+    const deps = depsOf(w, clock, store);
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    clock.t = T0 + 30 * 60_000;
+    const done = {
+      action: "completed",
+      repository: { full_name: REPO },
+      workflow_run: { id: 77, run_attempt: 1 },
+    };
+    const out = await handle(await delivery(env, "workflow_run", done), env, deps);
+    expect(out.text).toStartWith("stopped ae-ci-77-1-");
+    expect(w.pods.map((p) => p.name)).toEqual(["ruken-runner"]);
+    // Half an hour at the fake's $0.06 an hour.
+    expect(await storeLedger(store).spent(clock.t)).toBeCloseTo(0.03, 6);
+  });
+});
+
+describe("the sweep", () => {
+  test("deletes pods of ended runs and pods older than any run, and nothing else", async () => {
+    const env = await envOf();
+    const now = T0 + 2 * MAX_POD_MS;
+    const at = (t: number) => new Date(t).toISOString();
+    const w = world({
+      pods: [
+        { id: "a", name: "ae-ci-77-1-k1", createdAt: at(now - 5 * 60_000) },
+        { id: "b", name: "ae-ci-78-1-k2", createdAt: at(now - 5 * 60_000) },
+        { id: "c", name: "ae-ci-79-1-k3", createdAt: at(now - MAX_POD_MS - 60_000) },
+        { id: "d", name: "ruken-runner", createdAt: at(T0) },
+        { id: "e", name: "ax-ci-1-1-k", createdAt: at(T0) },
+      ],
+      runs: {
+        "77": {
+          event: "pull_request",
+          status: "in_progress",
+          head_sha: "s",
+          head_repository: { full_name: REPO },
+        },
+        "78": {
+          event: "pull_request",
+          status: "completed",
+          head_sha: "s",
+          head_repository: { full_name: REPO },
+        },
+        "79": {
+          event: "pull_request",
+          status: "in_progress",
+          head_sha: "s",
+          head_repository: { full_name: REPO },
+        },
+      },
+    });
+    await sweep(env, depsOf(w, { t: now }));
+    expect(w.pods.map((p) => p.id).sort()).toEqual(["a", "d", "e"]);
+  });
+
+  test("stops counting a pod that was deleted by hand", async () => {
+    const env = await envOf();
+    const store = memoryStore();
+    const ledger = storeLedger(store);
+    await ledger.started({ id: "gone", name: "ae-ci-1-1-x", costPerHr: 1, createdAt: T0 });
+    await sweep(env, depsOf(world(), { t: T0 + 3_600_000 }, store));
+    expect(await ledger.live()).toEqual([]);
+    expect(await ledger.spent(T0 + 10 * 3_600_000)).toBeCloseTo(1, 6);
+  });
+});
+
+describe("the ledger", () => {
+  test("claims a key once", async () => {
+    const ledger = storeLedger(memoryStore());
+    expect(await ledger.claim("1-1")).toBe(true);
+    expect(await ledger.claim("1-1")).toBe(false);
+  });
+
+  test("counts live pods by the hour and books stopped ones to their month", async () => {
+    const ledger = storeLedger(memoryStore());
+    await ledger.started({ id: "p", name: "n", costPerHr: 0.5, createdAt: T0 });
+    expect(await ledger.spent(T0 + 2 * 3_600_000)).toBeCloseTo(1, 6);
+    await ledger.stopped("p", T0 + 3_600_000);
+    expect(await ledger.spent(T0 + 10 * 3_600_000)).toBeCloseTo(0.5, 6);
+    // A new month starts at zero.
+    expect(await ledger.spent(Date.parse("2026-12-02T00:00:00Z"))).toBe(0);
+  });
+});

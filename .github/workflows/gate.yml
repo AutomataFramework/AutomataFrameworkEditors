@@ -1,0 +1,67 @@
+# The merge gate. This repo is private, so no job runs on GitHub's own machines: each run's jobs
+# run on one RunPod CPU pod, started by the gate's Worker (tools/ci/gate-worker) when GitHub's
+# webhook says the run's starter job is queued, and deleted when the run ends.
+#
+# Labels: every job asks for `ae-ci-<run>-<attempt>`, so only its own pod's runners take it. The
+# starter job (`checks`) also asks for `ae-ci-n3`: the pod holds 3 runners, one per job below.
+# Change that number with the job count. A fork's pull request starts no pod and sees no secret:
+# the Worker refuses a run whose head is not this repo, and no job here uses a secret.
+name: gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # A newer push or body edit cancels the older run on the same pull request; main runs every push.
+  group: gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, "ae-ci-${{ github.run_id }}-${{ github.run_attempt }}", ae-ci-n3]
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - name: Which machine this is
+        run: |
+          echo "$(nproc) cores, $(lscpu | sed -n 's/^Model name: *//p'), node $(node -v)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm lint
+      - run: corepack pnpm fmt:check
+      - run: corepack pnpm exec bun check
+      - run: corepack pnpm exec bun test
+      - run: corepack pnpm build
+
+  commit-authors:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, "ae-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: 5
+    permissions: { contents: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, sparse-checkout: tools/ci }
+      - run: node tools/ci/authors.ts
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+
+  # The one required check: green only when every job above passed.
+  gate:
+    needs: [checks, commit-authors]
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, "ae-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every check passed
+        env: { RESULTS: "${{ toJSON(needs) }}" }
+        run: |
+          echo "$RESULTS"
+          node -e 'const n = JSON.parse(process.env.RESULTS); const bad = Object.entries(n).filter(([, v]) => v.result !== "success"); for (const [k, v] of bad) console.log(`::error::${k}: ${v.result}`); process.exit(bad.length ? 1 : 0)'
