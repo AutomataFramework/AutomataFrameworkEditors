@@ -247,6 +247,7 @@ describe("the sweep", () => {
         { id: "mine", name: "ae-ci-9-1-x", createdAt: at(now - 60_000) },
         { id: "old_label", name: label(over), createdAt: at(now) },
         { id: "young_label", name: label(under), createdAt: at(T0) },
+        { id: "old_replacement", name: `${label(over)}-2`, createdAt: at(now) },
         { id: "old_created", name: "ax-ci-6-1-k", createdAt: at(over) },
         { id: "young_created", name: "ax-ci-7-1-k", createdAt: at(under) },
         { id: "unknown", name: "ax-ci-8-1-k", createdAt: "" },
@@ -258,8 +259,26 @@ describe("the sweep", () => {
     });
     const out = await sweep(env, depsOf(w, { t: now }, store));
     expect(w.pods.map((p) => p.id).sort()).toEqual(["mine", "other", "unknown", "young_created", "young_label"]);
-    expect(out.text).toContain(`swept examples ${label(over)} ax-ci-6-1-k`);
+    expect(out.text).toContain(`swept examples ${label(over)} ${label(over)}-2 ax-ci-6-1-k`);
     expect(await ledger.live()).toEqual(["mine"]);
+  });
+
+  test("deletes an old Examples pod when this gate has no pod and every GitHub call fails", async () => {
+    const env = await envOf();
+    const now = T0 + 2 * MAX_POD_MS;
+    const at = (t: number) => new Date(t).toISOString();
+    const w = world({
+      pods: [
+        { id: "old", name: "ax-ci-6-1-k", createdAt: at(now - EXAMPLES_MAX_POD_MS - 60_000) },
+        { id: "other", name: "ruken-runner", createdAt: at(T0) },
+      ],
+    });
+    const deps = depsOf(w, { t: now });
+    const fetch = deps.fetch;
+    deps.fetch = async (input, init) =>
+      new URL(String(input)).host === "api.github.com" ? new Response("down", { status: 503 }) : fetch(input, init);
+    await sweep(env, deps);
+    expect(w.pods.map((p) => p.id)).toEqual(["other"]);
   });
 
   test("stops counting a pod that was deleted by hand", async () => {

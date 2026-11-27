@@ -60,6 +60,8 @@ export const MAX_POD_MS = 60 * 60_000;
 /**
  * The Examples repo's GPU pods. GitHub's timer never starts its own sweep (owner's choice, 2026-11-27: this cron
  * clears them too). Its age limit is Examples' SWEEP_AGE_MIN, read as Examples reads it: label time, else createdAt.
+ * The label format is Examples' scripts/gpu/names.ts (`makeLabel`, `labelTime`): keep the two in step.
+ * This pass runs before anything asks GitHub, so it works when this gate is idle or GitHub is down.
  */
 export const EXAMPLES_PREFIX = "ax-ci-";
 export const EXAMPLES_MAX_POD_MS = 50 * 60_000;
