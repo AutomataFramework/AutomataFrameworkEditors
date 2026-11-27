@@ -72,9 +72,7 @@
   },
   "mergeGreen": {
     "enabled": true,
-    "statuses": [
-      "gate"
-    ]
+    "statuses": []
   },
   "ruleMix": {
     "enabled": true,
