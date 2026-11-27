@@ -320,11 +320,11 @@ const revive = async (pod: Pod, run: Run, runners: Runner[], gh: Call, rp: Call,
 export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   const rp = runpod(deps.fetch, env.RUNPOD_API_KEY);
   const pods = await allPods(rp);
+  const examples = await sweepExamples(rp, pods, deps.now());
+  const swept = examples.length ? [`swept examples ${examples.join(" ")}`] : [];
   // A pod deleted by hand stops costing: the ledger stops counting it too.
   const ids = new Set(pods.map((p) => p.id));
   for (const id of await deps.ledger.live()) if (!ids.has(id)) await deps.ledger.stopped(id, deps.now());
-  const examples = await sweepExamples(rp, pods, deps.now());
-  const swept = examples.length ? [`swept examples ${examples.join(" ")}`] : [];
   const mine = pods.filter((p) => runOf(p.name));
   if (!mine.length) return reply(200, [...swept, "no pod"].join("; "));
   const now = deps.now();

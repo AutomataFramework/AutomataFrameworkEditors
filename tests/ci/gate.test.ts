@@ -277,8 +277,9 @@ describe("the sweep", () => {
     const fetch = deps.fetch;
     deps.fetch = async (input, init) =>
       new URL(String(input)).host === "api.github.com" ? new Response("down", { status: 503 }) : fetch(input, init);
-    await sweep(env, deps);
+    const out = await sweep(env, deps);
     expect(w.pods.map((p) => p.id)).toEqual(["other"]);
+    expect(out.text).toContain("swept examples ax-ci-6-1-k");
   });
 
   test("stops counting a pod that was deleted by hand", async () => {
