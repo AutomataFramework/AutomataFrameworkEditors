@@ -57,6 +57,31 @@ export const MAX_RUNNERS = 6;
 export const MAX_PODS = 4;
 /** Longer than any run (each job's timeout-minutes is at most 20): an older pod is left over. */
 export const MAX_POD_MS = 60 * 60_000;
+/**
+ * The Examples repo's GPU pods. GitHub's timer never starts its own sweep (owner's choice, 2026-11-27: this cron
+ * clears them too). Its age limit is Examples' SWEEP_AGE_MIN, read as Examples reads it: label time, else createdAt.
+ */
+export const EXAMPLES_PREFIX = "ax-ci-";
+export const EXAMPLES_MAX_POD_MS = 50 * 60_000;
+
+export const examplesAgeMs = (pod: Pod, now: number) => {
+  const m = /^ax-ci-\d+-\d+-([0-9a-z]{8})[0-9a-z]{4,}(-\d)?$/.exec(pod.name);
+  const t = m ? parseInt(m[1] ?? "", 36) : Date.parse(pod.createdAt ?? "");
+  return Number.isFinite(t) ? now - t : null;
+};
+
+/** Deletes old Examples pods. Their ledger is Examples' own (closed at its next pod-start), never this gate's. */
+const sweepExamples = async (rp: Call, pods: Pod[], now: number) => {
+  const gone: string[] = [];
+  for (const pod of pods.filter((p) => p.name.startsWith(EXAMPLES_PREFIX))) {
+    const age = examplesAgeMs(pod, now);
+    if (age === null || age <= EXAMPLES_MAX_POD_MS) continue;
+    const r = await rp("DELETE", `/v2/pods/${pod.id}`);
+    if (r.status < 300 || r.status === 404) gone.push(pod.name);
+  }
+  return gone;
+};
+
 /** CPU flavors in the order tried. */
 export const FLAVORS = ["cpu3c", "cpu3g", "cpu5c"];
 export const VCPU = 2;
@@ -296,8 +321,10 @@ export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   // A pod deleted by hand stops costing: the ledger stops counting it too.
   const ids = new Set(pods.map((p) => p.id));
   for (const id of await deps.ledger.live()) if (!ids.has(id)) await deps.ledger.stopped(id, deps.now());
+  const examples = await sweepExamples(rp, pods, deps.now());
+  const swept = examples.length ? [`swept examples ${examples.join(" ")}`] : [];
   const mine = pods.filter((p) => runOf(p.name));
-  if (!mine.length) return reply(200, "no pod");
+  if (!mine.length) return reply(200, [...swept, "no pod"].join("; "));
   const now = deps.now();
   const gh = await github(deps.fetch, env.APP_ID, env.APP_PRIVATE_KEY, env.REPO, now);
   const gone: string[] = [];
@@ -323,7 +350,7 @@ export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
       if (note) notes.push(note);
     }
   }
-  const said = [...(gone.length ? [`stopped ${gone.join(" ")}`] : []), ...notes];
+  const said = [...swept, ...(gone.length ? [`stopped ${gone.join(" ")}`] : []), ...notes];
   return reply(200, said.length ? said.join("; ") : `${mine.length} pod(s) still in use`);
 };
 

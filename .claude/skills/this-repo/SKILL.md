@@ -21,7 +21,7 @@ description: Use before changing anything in AutomataFrameworkEditors: its layou
 - `<count>` must equal the number of jobs in the workflow; a test checks it. Adding a job means raising it.
 - No job of `gate.yml` uses a secret; a test checks it. Pods get only their run's runner configs, never a key.
 - The required check is `gate`. A private repo on GitHub's free plan has no branch protection, no auto-merge and no merge queue (`gh api repos/AutomataFramework/AutomataFrameworkEditors/branches/main/protection` answers 403), so the session that merges reads `gate` on the head commit itself and runs the queue by hand.
-- Pod names start `ae-ci-`. The Examples repo's pods start `ax-ci-`; the account also has pods that are neither, and the sweep touches only `ae-ci-`.
+- Pod names start `ae-ci-`. The Examples repo's pods start `ax-ci-`; the account also has pods that are neither, and the sweep deletes `ae-ci-` pods by their run, and `ax-ci-` pods older than 50 minutes, because GitHub's timer never starts Examples' own sweep (owner, 2026-11-27); it touches nothing else.
 
 ## Rules only this repo has
 
