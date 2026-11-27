@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  FALLBACK_COST_PER_HR,
   handle,
   MAX_POD_MS,
   MAX_PODS,
+  ONLINE_MS,
   preflight,
   PREFLIGHT,
   storeLedger,
@@ -57,11 +59,7 @@ describe("a starter job", () => {
   test("a job without the count label starts nothing", async () => {
     const env = await envOf();
     const w = world();
-    const out = await handle(
-      await delivery(env, "workflow_job", queued(["self-hosted", "ae-ci-77-1"])),
-      env,
-      depsOf(w, { t: T0 }),
-    );
+    const out = await handle(await delivery(env, "workflow_job", queued(["ae-ci-77-1"])), env, depsOf(w, { t: T0 }));
     expect(out.status).toBe(202);
     expect(w.seen).toHaveLength(0);
   });
@@ -70,7 +68,7 @@ describe("a starter job", () => {
     const env = await envOf();
     const w = world();
     const out = await handle(
-      await delivery(env, "workflow_job", queued(["self-hosted", "ae-ci-5-1", "ae-ci-n3"])),
+      await delivery(env, "workflow_job", queued(["ae-ci-5-1", "ae-ci-n3"])),
       env,
       depsOf(w, { t: T0 }),
     );
@@ -302,5 +300,95 @@ describe("the deploy's key check", () => {
           .replace(/\/(0+|ae-preflight-none)(?=\/|$)/g, "/X");
       for (const c of calls) expect(checked.map(shape), c).toContain(shape(c));
     });
+  });
+});
+
+describe("audit round 1 fixes", () => {
+  test("runners are registered with the run's own labels only, never self-hosted", async () => {
+    const env = await envOf();
+    const w = world();
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }));
+    for (const j of posts(w, "/generate-jitconfig")) {
+      expect((j.body as { labels: string[] }).labels).toEqual(["ae-ci-77-1", "ae-ci-n3"]);
+    }
+  });
+
+  test("books the price RunPod gives as `cost`", async () => {
+    const env = await envOf();
+    const store = memoryStore();
+    const w = world();
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }, store));
+    expect(await storeLedger(store).spent(T0 + 3_600_000)).toBeCloseTo(0.06, 6);
+  });
+
+  test("with no price, books the highest rate and says so on the commit", async () => {
+    const env = await envOf();
+    const store = memoryStore();
+    const w = world({ unpriced: true });
+    const out = await handle(await delivery(env, "workflow_job", queued(STARTER)), env, depsOf(w, { t: T0 }, store));
+    expect(out.text).toContain("RunPod gave no price");
+    expect(await storeLedger(store).spent(T0 + 3_600_000)).toBeCloseTo(FALLBACK_COST_PER_HR, 6);
+    const status = posts(w, "/statuses/sha77");
+    expect(status).toHaveLength(1);
+    expect(JSON.stringify(status[0]?.body)).toContain("no price");
+  });
+
+  const inProgress = () =>
+    world({
+      runs: {
+        "77": { event: "pull_request", status: "in_progress", head_sha: "sha77", head_repository: { full_name: REPO } },
+      },
+    });
+
+  test("a pod whose runners never come online is replaced once, then the run is cancelled", async () => {
+    const env = await envOf();
+    const w = inProgress();
+    const clock = { t: T0 };
+    const deps = depsOf(w, clock);
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    const first = w.pods[0]?.name ?? "";
+
+    // Before the deadline nothing happens.
+    clock.t = T0 + ONLINE_MS - 60_000;
+    await sweep(env, deps);
+    expect(w.pods.map((p) => p.name)).toEqual([first]);
+
+    clock.t = T0 + ONLINE_MS + 60_000;
+    const out = await sweep(env, deps);
+    expect(out.text).toContain(`replaced ${first}`);
+    expect(w.pods).toHaveLength(1);
+    const second = w.pods[0]?.name ?? "";
+    expect(second).not.toBe(first);
+    expect(w.runners.map((r) => r.name)).toEqual([1, 2, 3].map((i) => `${second}-${i}`));
+    expect(posts(w, "/cancel")).toHaveLength(0);
+
+    clock.t += ONLINE_MS + 60_000;
+    const again = await sweep(env, deps);
+    expect(w.pods).toHaveLength(0);
+    expect(w.runners).toHaveLength(0);
+    expect(posts(w, "/v2/pods")).toHaveLength(2);
+    expect(posts(w, "/actions/runs/77/cancel")).toHaveLength(1);
+    const status = posts(w, "/statuses/sha77").at(-1)?.body as { state: string; description: string };
+    expect(status.state).toBe("failure");
+    expect(status.description).toContain(second);
+    expect(status.description).toContain(`${second}-1`);
+    expect(again.text).toContain("refused");
+  });
+
+  test("a pod with a runner online, or with every runner gone, is left alone", async () => {
+    const env = await envOf();
+    const w = inProgress();
+    const clock = { t: T0 };
+    const deps = depsOf(w, clock);
+    await handle(await delivery(env, "workflow_job", queued(STARTER)), env, deps);
+    const first = w.pods[0]?.name ?? "";
+    w.runners[0] = { ...(w.runners[0] as { id: number; name: string }), status: "online" };
+    clock.t = T0 + ONLINE_MS + 60_000;
+    await sweep(env, deps);
+    w.runners = [];
+    clock.t += ONLINE_MS;
+    await sweep(env, deps);
+    expect(w.pods.map((p) => p.name)).toEqual([first]);
+    expect(posts(w, "/v2/pods")).toHaveLength(1);
   });
 });

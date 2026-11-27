@@ -62,8 +62,10 @@ export const FLAVORS = ["cpu3c", "cpu3g", "cpu5c"];
 export const VCPU = 2;
 /** RunPod caps a 2-vCPU CPU pod's disk at 20 GB. */
 export const DISK_GB = 20;
-/** Used for the cap until RunPod says what a pod costs: a 2-vCPU CPU pod is under this. */
+/** Booked when RunPod's answer gives no price (its `cost`): above any flavor tried at 2 vCPU. */
 export const FALLBACK_COST_PER_HR = 0.12;
+/** A pod with no runner online this long after it started never came up: it is replaced once. */
+export const ONLINE_MS = 8 * 60_000;
 
 interface JobEvent {
   action?: string;
@@ -182,7 +184,8 @@ const start = async (s: Starter, env: Env, deps: Deps): Promise<Reply> => {
         await gh<{ runner: { id: number }; encoded_jit_config: string }>(
           "POST",
           `/repos/${env.REPO}/actions/runners/generate-jitconfig`,
-          { name, labels: ["self-hosted", s.label, s.countLabel], runner_group_id: 1 },
+          // Never `self-hosted`: only a job asking for this run's own label can take these runners.
+          { name, labels: [s.label, s.countLabel], runner_group_id: 1 },
         ),
       );
       made.push({ id: r.runner.id, jit: r.encoded_jit_config });
@@ -200,13 +203,20 @@ const start = async (s: Starter, env: Env, deps: Deps): Promise<Reply> => {
         cmd: ['echo "$AE_START" | base64 -d > /ae-start.sh && exec bash /ae-start.sh'],
       });
       if (r.status === 200 || r.status === 201) {
-        await deps.ledger.started({
-          id: r.body.id,
-          name: podName,
-          costPerHr: r.body.costPerHr ?? FALLBACK_COST_PER_HR,
-          createdAt: now,
-        });
-        return reply(201, `started ${podName} (${r.body.id}) on ${flavor} with ${names.length} runner(s)`);
+        // RunPod's Pod gives its hourly price as `cost`. Without one the cap books the highest rate, and says so.
+        const priced = typeof r.body.cost === "number" && r.body.cost > 0;
+        const costPerHr = priced ? (r.body.cost as number) : FALLBACK_COST_PER_HR;
+        await deps.ledger.started({ id: r.body.id, name: podName, costPerHr, createdAt: now });
+        const warning = `RunPod gave no price, booked at $${FALLBACK_COST_PER_HR}/hr`;
+        if (!priced) {
+          await gh("POST", `/repos/${env.REPO}/statuses/${run.head_sha}`, {
+            state: "success",
+            context: "ci-pods",
+            description: `${podName}: ${warning}`.slice(0, 140),
+          }).catch(() => undefined);
+        }
+        const said = `started ${podName} (${r.body.id}) on ${flavor} with ${names.length} runner(s)`;
+        return reply(201, priced ? said : `${said}; ${warning}`);
       }
       failures.push(`${flavor} ${r.status}: ${JSON.stringify(r.body)}`);
       if (r.status === 402) break;
@@ -244,6 +254,36 @@ const ended = async (event: JobEvent, env: Env, deps: Deps): Promise<Reply> => {
  * Every ten minutes (the Worker's cron): deletes the gate's pods whose run has ended, or that are
  * older than any run. A delivery GitHub never sent would otherwise leave a pod billing for good.
  */
+interface Runner {
+  id: number;
+  name: string;
+  status: string;
+}
+
+/**
+ * A pod none of whose runners is online after ONLINE_MS never came up. It and its runners are deleted
+ * and the run gets one new pod; on a second miss the run is cancelled with a status naming them. A pod
+ * with no runner left has had every job taken (a just-in-time runner leaves after its one job).
+ */
+const revive = async (pod: Pod, run: Run, runners: Runner[], gh: Call, rp: Call, env: Env, deps: Deps) => {
+  const own = runners.filter((r) => r.name.startsWith(`${pod.name}-`));
+  if (!own.length || own.some((r) => r.status === "online")) return null;
+  const { run: id, attempt } = runOf(pod.name) ?? { run: "", attempt: "" };
+  await remove(rp, pod, deps);
+  for (const r of own) await gh("DELETE", `/repos/${env.REPO}/actions/runners/${r.id}`).catch(() => undefined);
+  if (!(await deps.ledger.claim(`replace:${id}-${attempt}`))) {
+    const names = own.map((r) => r.name).join(" ");
+    return (await refuse(gh, env, id, run.head_sha, `second pod ${pod.name}: no runner came online (${names})`)).text;
+  }
+  const count = own.length;
+  const out = await start(
+    { label: `${POD_PREFIX}${id}-${attempt}`, countLabel: `${POD_PREFIX}n${count}`, run: id, attempt, count },
+    env,
+    deps,
+  );
+  return `replaced ${pod.name}, whose runners never came online: ${out.text}`;
+};
+
 export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   const rp = runpod(deps.fetch, env.RUNPOD_API_KEY);
   const pods = await allPods(rp);
@@ -255,16 +295,30 @@ export const sweep = async (env: Env, deps: Deps): Promise<Reply> => {
   const now = deps.now();
   const gh = await github(deps.fetch, env.APP_ID, env.APP_PRIVATE_KEY, env.REPO, now);
   const gone: string[] = [];
+  const notes: string[] = [];
+  let runners: Runner[] | undefined;
   for (const pod of mine) {
     const created = Date.parse(pod.createdAt ?? "");
     let over = Number.isFinite(created) && now - created > MAX_POD_MS;
+    let run: Run | undefined;
     if (!over) {
       const r = await gh<Run>("GET", `/repos/${env.REPO}/actions/runs/${runOf(pod.name)?.run}`);
       over = r.status === 404 || (r.status === 200 && r.body.status === "completed");
+      if (r.status === 200) run = r.body;
     }
-    if (over && (await remove(rp, pod, deps))) gone.push(pod.name);
+    if (over) {
+      if (await remove(rp, pod, deps)) gone.push(pod.name);
+    } else if (run && Number.isFinite(created) && now - created > ONLINE_MS) {
+      runners ??= ok(
+        "GET runners",
+        await gh<{ runners: Runner[] }>("GET", `/repos/${env.REPO}/actions/runners?per_page=100`),
+      ).runners;
+      const note = await revive(pod, run, runners, gh, rp, env, deps);
+      if (note) notes.push(note);
+    }
   }
-  return reply(200, gone.length ? `stopped ${gone.join(" ")}` : `${mine.length} pod(s) still in use`);
+  const said = [...(gone.length ? [`stopped ${gone.join(" ")}`] : []), ...notes];
+  return reply(200, said.length ? said.join("; ") : `${mine.length} pod(s) still in use`);
 };
 
 /** A call the Worker makes, tried at each deploy with its own keys (`preflight`). */

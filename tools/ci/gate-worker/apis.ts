@@ -142,7 +142,8 @@ export interface Pod {
   id: string;
   name: string;
   createdAt?: string;
-  costPerHr?: number;
+  /** RunPod's hourly price for the pod, in US dollars. */
+  cost?: number;
 }
 
 interface PodPage {

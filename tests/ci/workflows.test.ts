@@ -23,10 +23,10 @@ describe.each(files)("%s", (f) => {
     expect(labelled.length).toBeGreaterThan(0);
   });
 
-  test("every job runs on its own run's pod, never on a GitHub-hosted label", () => {
+  test("every job runs on its own run's pod only: no GitHub-hosted label, no bare self-hosted", () => {
     for (const [name, job] of labelled) {
       const on = [job["runs-on"]].flat();
-      expect(on, name).toContain("self-hosted");
+      expect(on, name).not.toContain("self-hosted");
       expect(on, name).toContain("ae-ci-${{ github.run_id }}-${{ github.run_attempt }}");
       for (const l of on) expect(/ubuntu|windows|macos/.test(l), `${name}: ${l}`).toBe(false);
     }
@@ -54,4 +54,9 @@ describe.each(files)("%s", (f) => {
 
 test("no job of the gate uses a secret, so a pull request's code never sees one", () => {
   expect(readFileSync(`${DIR}/gate.yml`, "utf8")).not.toContain("secrets.");
+});
+
+test("the Worker deploys from main only, even when started by hand", () => {
+  const deploy = jobsOf("gate-worker.yml")["deploy"] as Job & { if?: string };
+  expect(deploy.if).toBe("github.ref == 'refs/heads/main'");
 });

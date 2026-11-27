@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, "ae-ci-${{ github.run_id }}-${{ github.run_attempt }}", ae-ci-n1]
+    # A manual run from another branch would deploy that branch's Worker: only main deploys.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ["ae-ci-${{ github.run_id }}-${{ github.run_attempt }}", ae-ci-n1]
     timeout-minutes: 10
     permissions: { contents: read }
     steps:
