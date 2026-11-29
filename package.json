@@ -5,8 +5,7 @@
   "scripts": {
     "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check",
-    "build": "wrangler deploy --dry-run --outdir dist --config tools/ci/gate-worker/wrangler.toml"
+    "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
