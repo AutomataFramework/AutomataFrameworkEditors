@@ -27,6 +27,16 @@ const ASK = [
   'Bash(gh repo edit *--default-branch*)',
   'Bash(gh repo edit *--visibility*)',
   'Bash(gh pr merge *--admin*)',
+  'Bash(gh api *pulls/*/merge*)',
+  'Bash(gh api *auto_merge*)',
+  'Bash(gh api *--input*)',
+  'Bash(gh api *visibility*)',
+  'Bash(gh api *private*)',
+  'Bash(gh api */transfer*)',
+  'Bash(gh api *releases*)',
+  'Bash(gh api *tags*)',
+  'Bash(gh api *force*)',
+  'Bash(gh api *..*)',
 ];
 
 describe('allow rules', () => {
@@ -44,8 +54,11 @@ describe('allow rules', () => {
     expect(permissions.deny ?? []).toEqual([]);
   });
 
-  test('what moves the review gate or deletes still asks', () => {
-    for (const rule of ['default_branch', 'rulesets', 'protection', '--default-branch', '--visibility', '--admin', 'DELETE', 'delete', 'Delete'])
+  test('what moves the review gate, deletes, publishes or reaches another repo\'s merge still asks', () => {
+    for (const rule of [
+      'default_branch', 'rulesets', 'protection', '--default-branch', '--visibility', '--admin', 'DELETE', 'delete', 'Delete',
+      'pulls/*/merge', 'auto_merge', '--input', 'visibility', 'private', '/transfer', 'releases', 'tags', 'force', '..',
+    ])
       expect(permissions.ask?.some((r: string) => r.includes(`*${rule}*`))).toBe(true);
   });
 });

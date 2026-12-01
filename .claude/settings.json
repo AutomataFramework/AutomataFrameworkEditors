@@ -19,7 +19,17 @@
       "Bash(gh api *protection*)",
       "Bash(gh repo edit *--default-branch*)",
       "Bash(gh repo edit *--visibility*)",
-      "Bash(gh pr merge *--admin*)"
+      "Bash(gh pr merge *--admin*)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *auto_merge*)",
+      "Bash(gh api *--input*)",
+      "Bash(gh api *visibility*)",
+      "Bash(gh api *private*)",
+      "Bash(gh api */transfer*)",
+      "Bash(gh api *releases*)",
+      "Bash(gh api *tags*)",
+      "Bash(gh api *force*)",
+      "Bash(gh api *..*)"
     ]
   },
   "hooks": {
