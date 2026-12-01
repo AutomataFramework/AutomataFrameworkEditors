@@ -8,7 +8,8 @@ description: Use before any work in this repo: its layout, stack, CI checks, key
 ## Layout
 
 - No code yet. Editor foundations live in Framework (Stage 2); each editor app (World, Characters, Feel, Sound, Story, Screens) starts here only when the first game needs it (Stage 5).
-- Private repo on GitHub Free (owner, 2026-12-01): no branch protection or auto-merge, so the owner merges pull requests by hand.
+- Public for now (owner, 2026-12-01 16:47 UTC; private again once real work is done): main ruleset 28494370 (`gate`,
+  merge queue) and auto-merge, like the other repos. Going private on GitHub Free drops both.
 
 ## Stack
 
