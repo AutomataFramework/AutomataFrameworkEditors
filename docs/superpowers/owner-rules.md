@@ -25,3 +25,4 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 16:07 UTC: Naming the owner's private game in a public repo is a soft rule now: "I don't really care if [it] is named, but try to avoid it." Avoid it; a slip is minor and needs no history rewrite.
 - 2026-12-01 16:34 UTC: "Use established programming and architectural design patterns whenever it makes sense to." Game patterns reference: https://gameprogrammingpatterns.com/contents.html
 - 2026-12-01 16:34 UTC: Fix the two hook gaps Graphify found on Framework #27 (launcher fails open; GraphQL merge via a variable) in a follow-up pull request (card).
+- 2026-12-01 17:21 UTC: "You don't need to ask me permission to merge things": no merge cards. Merge once the review passes and CI is green, then report.
