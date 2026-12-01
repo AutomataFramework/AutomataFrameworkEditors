@@ -1,0 +1,25 @@
+# Owner rules
+
+Every instruction the owner gives, one dated line each, written in the turn it is given (time from `date`), in the owner's words where they are short. Every session loads this file. A rule that changes how work runs also goes into the owner's own rule-change pull request that turn.
+
+- 2026-11-27 04:32 UTC: Sessions may merge any pull request in Framework, Examples, Editors and Site once its reviews pass and CI is green, and report after (full scope in `history.md`).
+- 2026-12-01 (handoff): Short, plain updates. Decision cards only when needed. Speed matters, but look and scale matter more.
+- 2026-12-01 (handoff): The owner won't run commands. Use the owner's Mac (Remote Control, or the browser) for owner-side steps; never ask the owner to type secrets into a page.
+- 2026-12-01 (handoff): Tell the owner whenever you break a rule.
+- 2026-12-01 (handoff): Look work: "Fable designs, Opus plans, Sonnet builds", mockups first, owner picks.
+- 2026-12-01 (handoff): Ask for product choices, money and new accounts. Everything else: do it and report.
+- 2026-12-01 (handoff): Never name private games in public repos.
+- 2026-12-01 (handoff): Input priority: touch first, then gamepad, then keyboard and mouse, with the Mac trackpad first class.
+- 2026-12-01 (handoff): Finish roadmap Stages 1 to 4, through Release 0, by about the end of March 2027.
+- 2026-12-01 15:44 UTC: "Set up Automata Framework with this kit and run it. It is App. What it is for: a framework to build games." Kit v8, `apps/` folder.
+- 2026-12-01 15:45 UTC: Owner-only setup steps run on the owner's Mac through Remote Control (card). This bends the kit rule that nothing runs on the owner's computer for a public repo, for repo settings only.
+- 2026-12-01 15:45 UTC: Recap time zone is Central (America/Chicago) (card).
+- 2026-12-01 15:45 UTC: Cloudflare Workers Paid, $5 a month, approved for preview links (card).
+- 2026-12-01 15:45 UTC: GitHub org stays on Free; Editors has no branch protection or auto-merge, and the owner merges its pull requests by hand (card).
+- 2026-12-01 15:45 UTC: Graphify: "not the site, but everything else": index Framework, Examples and Editors on the Free plan.
+- 2026-12-01 15:46 UTC: Fresh-agent check runs capped at $25 a month of API spend (card).
+- 2026-12-01 15:57 UTC: "You have permission to branch rules, hook launcher install, Workers Paid at $5 a month, creating the Graphify and Cloudflare tokens as GitHub secrets, Zero Trust, and the Cloudflare GitHub app"
+- 2026-12-01 16:04 UTC: The hook check `bypassFlags` is set to observe so cloud sessions can open, ready and merge pull requests through `gh api` (card).
+- 2026-12-01 16:04 UTC: Graphify's last free slot goes to Examples, so Editors is not indexed (card). This replaces the 15:45 line for Editors. 16:17 UTC: "remove EditorsV1 from Graphify" to free that slot.
+- 2026-12-01 15:46 UTC: No store accounts yet; Stage 1 exports use free signing and emulators until the first game ships to a store (card).
+- 2026-12-01 16:07 UTC: Naming the owner's private game in a public repo is a soft rule now: "I don't really care if [it] is named, but try to avoid it." Avoid it; a slip is minor and needs no history rewrite.
