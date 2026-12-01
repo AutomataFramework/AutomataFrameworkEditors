@@ -7,7 +7,8 @@ green on `main`, is met: run 46693884367 (`ci`, success, `ddd3c99`).
 ## Outcome
 
 Nothing from the old RunPod gate is left running or holding a key: the Cloudflare Worker, the repo webhook that fed
-it, the Actions secret and variable only it used, and the CI GitHub App made for it. The repo's notes no longer list them.
+it, the Actions secret and variable only it used, and the CI GitHub App made for it.
+The repo's notes no longer list them.
 
 ## What depends on the old gate today (checked 2026-12-01 17:24 UTC, `main` at `ddd3c99`)
 
@@ -16,7 +17,8 @@ it, the Actions secret and variable only it used, and the CI GitHub App made for
 - Rulesets: one, `main` (28494370, active), requiring the status check `gate` only, which `ci.yml` makes. No classic
   branch protection. The old `gate-worker` workflow last ran at `c3a3b13` and is not required.
 - Text search of all four repos' `main` for `automata-editors-gate`, `GATE_WEBHOOK_SECRET`, `GATE_WORKER_URL`: only
-  this repo's `this-repo` skill (the keys line) and the queue. (Editors is not indexed in Graphify, so this is text search.)
+  this repo's `this-repo` skill (the keys line) and the queue.
+  (Editors is not indexed in Graphify, so this is text search.)
 - The Worker (Cloudflare API): cron `*/10 * * * *`; bindings `APP_ID`, `APP_PRIVATE_KEY`, `RUNPOD_API_KEY`,
   `WEBHOOK_SECRET` (secrets), `IMAGE`, `MONTH_CAP_USD`, `REPO` (plain), `LEDGER` (Durable Object, the old spend
   ledger); no custom domain. Its cron also swept Examples' `ax-ci-*` GPU pods older than 50 minutes. Examples has no
