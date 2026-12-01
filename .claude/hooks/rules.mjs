@@ -1,0 +1,423 @@
+#!/usr/bin/env node
+// The rule hooks. Each check refuses one thing that CLAUDE.md or the `release` skill ("The hooks") says a program can
+// judge. Names and numbers come from CLAUDE.md; each check's mode (off, observe, enforce) and paths from rules.json.
+// A refusal exits 2 with the reason. In observe a check lets the call through and the next PostToolUse shows it.
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ATTRIBUTION = [/^\s*Co-Authored-By:.*(Claude|anthropic\.com)/im, /^\s*Claude-Session:/im, /^[\s>*_]*(🤖\s*)?Generated (by|with)\b/im];
+const VERDICT = /^[\s*_`>]*([0-9a-f]{7,40})\s+(PASS|FAIL)\b/;
+const PR_REF = /^(\d+|https?:\/\/\S+\/pull\/\d+)$/;
+
+export function sh(cmd, args, cwd) {
+  try { return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+}
+const git = (cwd, ...args) => sh('git', args, cwd);
+const readText = (path) => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
+const lines = (text) => (text ?? '').split('\n').filter(Boolean);
+
+export function globToRegExp(glob) {
+  const body = glob.split(/(\*\*\/|\*\*|\*|\?)/).map((p) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[p]
+    ?? p.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('');
+  return new RegExp(`^${body}$`);
+}
+export const matchesAny = (file, globs = []) => globs.some((g) => globToRegExp(g).test(file));
+
+// Splits a shell command into simple commands, each { words, heredoc }. It understands quotes, separators,
+// redirections, heredocs and the "$(cat <<'EOF' ... EOF)" message form. It is not a full shell.
+export function parseShell(src) {
+  const cmds = []; const waiting = [];
+  let cur = { words: [], heredoc: '' }; let word = null; let drop = false;
+  const endWord = () => { if (word !== null) { if (!drop) cur.words.push(word); drop = false; } word = null; };
+  const endCmd = () => { endWord(); drop = false; if (cur.words.length) cmds.push(cur); cur = { words: [], heredoc: '' }; };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\') { if (src[i + 1] !== '\n') word = (word ?? '') + (src[i + 1] ?? ''); i++; continue; }
+    if (c === "'") { const j = src.indexOf("'", i + 1); word = (word ?? '') + src.slice(i + 1, j < 0 ? undefined : j); i = j < 0 ? src.length : j; continue; }
+    if (c === '"') {
+      let s = ''; let j = i + 1;
+      for (; j < src.length && src[j] !== '"'; j++) {
+        const m = src[j] === '$' && /^\$\(cat <<-?\s*['"]?(\w+)['"]?\n([\s\S]*?)\n\s*\1\s*\n?\s*\)/.exec(src.slice(j));
+        if (m) { s += m[2]; j += m[0].length - 1; continue; }
+        if (src[j] === '\\' && '"\\$`\n'.includes(src[j + 1])) j++;
+        s += src[j];
+      }
+      word = (word ?? '') + s; i = j; continue;
+    }
+    if (c === '#' && word === null) { while (i + 1 < src.length && src[i + 1] !== '\n') i++; continue; }
+    if (c === '<' && src[i + 1] === '<') {
+      const m = /^<<-?\s*(['"]?)(\w+)\1/.exec(src.slice(i));
+      if (m) { endWord(); waiting.push({ cmd: cur, delim: m[2] }); i += m[0].length - 1; continue; }
+    }
+    if (c === '>' || c === '<') { if (word !== null && /^\d+$/.test(word)) word = null; endWord(); while ('>&'.includes(src[i + 1] ?? 'x')) i++; drop = true; continue; }
+    if (c === ' ' || c === '\t') { endWord(); continue; }
+    if (';&|()\n'.includes(c)) {
+      endCmd();
+      if (c === '\n') for (const h of waiting.splice(0)) {
+        const body = []; let k = i + 1;
+        while (k <= src.length) {
+          const e = src.indexOf('\n', k); const line = src.slice(k, e < 0 ? undefined : e);
+          k = e < 0 ? src.length + 1 : e + 1;
+          if (line.trim() === h.delim) break;
+          body.push(line);
+        }
+        h.cmd.heredoc = body.join('\n'); i = k - 1;
+      }
+      continue;
+    }
+    word = (word ?? '') + c;
+  }
+  endCmd();
+  return cmds;
+}
+
+// The values of an option: `-m v`, `-am v`, `-mv`, `--message v`, `--message=v`.
+export function values(args, short, long) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === long || (short && new RegExp(`^-[a-zA-Z]*${short[1]}$`).test(a))) out.push(args[++i] ?? '');
+    else if (a.startsWith(`${long}=`)) out.push(a.slice(long.length + 1));
+    else if (short && a.startsWith(short) && a.length > 2) out.push(a.slice(2));
+  }
+  return out;
+}
+const has = (args, ...flags) => args.some((a) => flags.some((f) => a === f || a.startsWith(`${f}=`)));
+const shortFlag = (args, letter) => args.some((a) => new RegExp(`^-[a-zA-Z]*${letter}[a-zA-Z]*$`).test(a));
+
+export function section(body, heading) {
+  const m = new RegExp(`^##\\s+${heading}\\b[^\\n]*\\n?([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'im').exec(body ?? '');
+  return m ? m[1] : null;
+}
+export function laneOf(body) {
+  const m = /\b([123])\b/.exec(section(body, 'Lane') ?? '');
+  return m ? Number(m[1]) : 3;
+}
+
+// What CLAUDE.md fills in: the commit author, the owner's name on the last line and two Settings numbers.
+export function ownerRules(claudeMd) {
+  const text = claudeMd ?? '';
+  const author = /authored by ([^<\n]+?)\s*<([^>\s]+)>/.exec(text);
+  const owner = /Requested by \*\*([^*\n]+)\*\*/.exec(text);
+  const num = (re) => { const m = re.exec(text); return m ? Number(m[1]) : null; };
+  return {
+    author: author && !author[1].includes('[') ? { name: author[1].trim(), email: author[2] } : null,
+    owner: owner && !owner[1].includes('[') ? owner[1].trim() : null,
+    openPrs: num(/Pull requests open: (\d+)/),
+    flakyCap: num(/Flaky cap: (\d+)/),
+  };
+}
+
+// A verdict on `sha` still counts for `head` when every commit between them on the first-parent line is notes-only
+// or a clean merge of the default branch (its tree is the tree git's own merge of its parents gives).
+export function covers(cwd, sha, head, notesPaths, mainRef) {
+  if (head.startsWith(sha)) return true;
+  const from = git(cwd, 'rev-parse', '--verify', '-q', `${sha}^{commit}`);
+  const list = from && git(cwd, 'rev-list', '--first-parent', '--parents', `${from}..${head}`);
+  if (!list) return false;
+  const rows = list.split('\n').map((l) => l.split(' '));
+  if (rows.at(-1)[1] !== from) return false;
+  return rows.every(([c, p1, p2]) => {
+    if (p2) {
+      const tree = git(cwd, 'merge-tree', '--write-tree', p1, p2);
+      return git(cwd, 'merge-base', '--is-ancestor', p2, mainRef) !== null && tree?.split('\n')[0] === git(cwd, 'rev-parse', `${c}^{tree}`);
+    }
+    const files = git(cwd, 'diff-tree', '--no-commit-id', '--name-only', '-r', c);
+    return files !== null && lines(files).every((f) => matchesAny(f, notesPaths));
+  });
+}
+
+// GitHub over REST, for when GraphQL (gh pr view, gh pr list, gh repo view) is closed, as it is in a cloud session.
+// The slug is the one given (null when it is not owner/repo), else the pull request URL's, else the origin remote's
+// last two path parts.
+export function slugOf(cwd, repo, pr) {
+  const from = (s) => /([^/:\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(s ?? '');
+  if (repo) { const m = from(repo); return m ? `${m[1]}/${m[2]}` : null; }
+  const m = (/^https?:/.test(String(pr ?? '')) ? from(String(pr).replace(/\/pull\/\d+.*$/, '')) : null) ?? from(git(cwd, 'remote', 'get-url', 'origin'));
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+const restJson = (cwd, ...args) => { const out = sh('gh', ['api', ...args], cwd); try { return out === null ? null : JSON.parse(out); } catch { return null; } };
+const allPages = (cwd, path) => restJson(cwd, '--paginate', '--slurp', path)?.flat() ?? null;
+const byRest = (c) => ({ body: c.body, author: { login: c.user?.login }, authorAssociation: c.author_association });
+
+// The fields gateChecks reads, from gh pr view or else over REST, in gh pr view's shape; null when neither can read it.
+export function readPr(cwd, pr, repo) {
+  const out = sh('gh', ['pr', 'view', ...(pr ? [String(pr)] : []), ...(repo ? ['-R', repo] : []), '--json', 'number,headRefName,headRefOid,body,comments,reviews,files'], cwd);
+  if (out !== null) return JSON.parse(out);
+  const slug = slugOf(cwd, repo, pr);
+  if (!slug) return null;
+  let n = pr ? /(\d+)$/.exec(String(pr))?.[1] : null;
+  if (!n) {
+    const branch = git(cwd, 'branch', '--show-current');
+    const open = branch && restJson(cwd, `repos/${slug}/pulls?head=${slug.split('/')[0]}:${encodeURIComponent(branch)}&state=open`);
+    n = Array.isArray(open) ? open.find((o) => o.head?.ref === branch)?.number : null;
+  }
+  const p = n && restJson(cwd, `repos/${slug}/pulls/${n}`);
+  if (!p?.head?.sha) return null;
+  const comments = allPages(cwd, `repos/${slug}/issues/${n}/comments`);
+  const reviews = allPages(cwd, `repos/${slug}/pulls/${n}/reviews`);
+  const files = allPages(cwd, `repos/${slug}/pulls/${n}/files`);
+  if (!comments || !reviews || !files) return null;
+  return {
+    number: p.number, headRefName: p.head.ref, headRefOid: p.head.sha, body: p.body ?? '',
+    comments: comments.map((c) => ({ ...byRest(c), createdAt: c.created_at })),
+    reviews: reviews.map((r) => ({ ...byRest(r), submittedAt: r.submitted_at })),
+    files: files.map((f) => ({ path: f.filename })),
+  };
+}
+
+export const liveFile = (branch) => `docs/superpowers/live/${branch.replaceAll('/', '-')}.md`;
+const LIVE_LINES = [/task/i, /last commit/i, /next step/i, /open decisions?/i];
+
+// ---- The checks. Each calls refuse(check, reason) for what its rule forbids. ----
+
+function commitChecks(ctx, args, env, gitOpts, heredoc, refuse) {
+  const { cwd, rules, cfg } = ctx;
+  if (has(args, '--no-verify') || args.includes('-n')) refuse('bypassFlags', 'Commit without --no-verify: the checks it skips are the rules.');
+  const want = rules.author;
+  if (!want) refuse('identity', 'CLAUDE.md names no commit author (Identity): fill it in as Name <email> first.');
+  else {
+    const opt = (k) => gitOpts.map((o) => o.split('=')).find(([key]) => key === k)?.slice(1).join('=');
+    const given = /^(.*?)\s*<([^>]+)>/.exec(values(args, null, '--author').at(-1) ?? '');
+    const name = opt('user.name') ?? git(cwd, 'config', 'user.name');
+    const email = opt('user.email') ?? git(cwd, 'config', 'user.email');
+    const people = [['author', given?.[1] ?? env.GIT_AUTHOR_NAME ?? name, given?.[2] ?? env.GIT_AUTHOR_EMAIL ?? email],
+      ['committer', env.GIT_COMMITTER_NAME ?? name, env.GIT_COMMITTER_EMAIL ?? email]];
+    for (const [role, n, e] of people)
+      if (n !== want.name || e?.toLowerCase() !== want.email.toLowerCase())
+        refuse('identity', `The commit's ${role} is ${n} <${e}>; CLAUDE.md says ${want.name} <${want.email}>. Use git -c user.name=... -c user.email=... commit.`);
+  }
+  const parts = [...values(args, '-m', '--message'), ...values(args, '-F', '--file').map((f) => (f === '-' ? heredoc : readText(resolve(cwd, f)) ?? ''))];
+  const message = parts.length ? parts.join('\n\n') : has(args, '--amend') ? git(cwd, 'log', '-1', '--format=%B') : null;
+  if (message === null) refuse('checked', 'Give the commit message with -m or -F, so the hooks can read its Checked: line.');
+  else {
+    if (ATTRIBUTION.some((re) => re.test(message))) refuse('attribution', 'Take the Claude co-author, Claude-Session or "Generated with" line out of the commit message.');
+    if (!/^Checked: \S/m.test(message)) refuse('checked', 'Every commit carries a Checked: line naming what ran, or "Checked: none (<reason>)".');
+  }
+  const branch = git(cwd, 'branch', '--show-current');
+  const live = branch ? readText(join(cwd, liveFile(branch))) : null;
+  if (live !== null && LIVE_LINES.some((re) => !re.test(live)))
+    refuse('liveState', `${liveFile(branch)} needs its four lines: current task, last commit, next step, open decisions.`);
+  const dir = join(cwd, 'docs/superpowers/flaky');
+  if (rules.flakyCap !== null && existsSync(dir)) {
+    const open = readdirSync(dir).filter((f) => f.endsWith('.md') && !/^Closed:/m.test(readText(join(dir, f)) ?? '')).length;
+    const staged = lines(git(cwd, 'diff', '--cached', '--name-only'));
+    if (has(args, '--all') || shortFlag(args, 'a')) staged.push(...lines(git(cwd, 'diff', '--name-only')));
+    const feature = staged.some((f) => matchesAny(f, cfg.flakyCap?.featurePaths)) && !staged.some((f) => f.startsWith('docs/superpowers/flaky/'));
+    if (open > rules.flakyCap && feature) refuse('flakyCap', `${open} open flakes is over the flaky cap of ${rules.flakyCap}: new feature work waits until the flakes are under it.`);
+  }
+}
+
+function pushChecks(ctx, args, refuse) {
+  const { cwd, main } = ctx;
+  const refs = args.filter((a) => !a.startsWith('-')).slice(1);
+  if (has(args, '--force', '--force-with-lease', '--force-if-includes', '--mirror') || (shortFlag(args, 'f')) || refs.some((r) => r.startsWith('+')))
+    refuse('forcePush', 'Never force-push. Merge the remote branch in instead.');
+  if (has(args, '--no-verify')) refuse('bypassFlags', 'Push without --no-verify.');
+  const current = git(cwd, 'branch', '--show-current');
+  const targets = refs.length ? refs.map((r) => { const d = r.replace(/^\+/, '').split(':').at(-1); return d === 'HEAD' ? current : d; }) : [current];
+  if (has(args, '--all') || targets.some((t) => t?.replace(/^refs\/heads\//, '') === main))
+    refuse('defaultBranchPush', `Never push to ${main}: open a pull request.`);
+}
+
+function bodyChecks(ctx, body, refuse) {
+  if (body === null) return refuse('prBody', 'Give the pull request body with --body or --body-file, so the hooks can read it.');
+  const missing = ['Lane', 'Acceptance criteria', 'Reaches'].filter((h) => section(body, h) === null);
+  if (missing.length) refuse('prBody', `The pull request body needs ${missing.map((h) => `## ${h}`).join(', ')}.`);
+  const want = ctx.rules.owner && `Requested by **${ctx.rules.owner}**`;
+  if (!want) refuse('prBody', 'CLAUDE.md names no owner for the "Requested by" line (Identity): fill it in first.');
+  else if (body.trimEnd().split('\n').at(-1).trim() !== want) refuse('prBody', `The pull request body's last line must be "${want}".`);
+  if (ATTRIBUTION.some((re) => re.test(body))) refuse('attribution', 'Take the Claude co-author, Claude-Session or "Generated with" line out of the body.');
+}
+
+function createChecks(ctx, body, draft, repo, refuse) {
+  bodyChecks(ctx, body, refuse);
+  // "Private repos use no draft rule for lane 1" (release, Fast CI).
+  const privateRepo = () => (sh('gh', ['repo', 'view', ...(repo ? [repo] : []), '--json', 'isPrivate', '--jq', '.isPrivate'], ctx.cwd)
+    ?? sh('gh', ['api', `repos/${slugOf(ctx.cwd, repo)}`, '--jq', '.private'], ctx.cwd)) === 'true';
+  if (!draft && !(laneOf(body) === 1 && privateRepo())) refuse('drafts', 'Open every pull request as a draft (--draft).');
+  const limit = ctx.rules.openPrs;
+  if (limit === null) return;
+  const out = sh('gh', ['pr', 'list', '--state', 'open', '--json', 'number', '--limit', '200', ...(repo ? ['-R', repo] : [])], ctx.cwd);
+  const open = out !== null ? JSON.parse(out).length : allPages(ctx.cwd, `repos/${slugOf(ctx.cwd, repo)}/pulls?state=open&per_page=100`)?.length ?? null;
+  if (open === null) refuse('openPrs', 'Could not count the open pull requests (gh pr list and the REST API both failed).');
+  else if (open >= limit) refuse('openPrs', `${open} pull requests are open and the limit is ${limit}: merge or close one first.`);
+}
+
+// A verdict counts only from a login on prFlow.reviewers whose account also belongs to the repo, so a stranger's
+// comment on a public repo (or a renamed login taken by someone else) is just a comment.
+const MEMBERS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+const trusted = (c, reviewers) => reviewers.includes((c.author?.login ?? '').toLowerCase()) && MEMBERS.includes(c.authorAssociation);
+
+// Marking ready, merging and auto-merge: the review on the head, the live file gone, and every changed picture approved.
+function gateChecks(ctx, pr, repo, merging, refuse) {
+  const { cwd, cfg, main } = ctx;
+  const p = readPr(cwd, pr, repo);
+  if (p === null) return refuse('prFlow', 'Could not read the pull request (gh pr view and the REST API both failed), so it cannot go ready or merge.');
+  const head = p.headRefOid; const short = head.slice(0, 7);
+  git(cwd, 'fetch', '-q', 'origin', head, main);
+  const mainRef = git(cwd, 'rev-parse', '--verify', '-q', `origin/${main}`) ? `origin/${main}` : main;
+  const listed = cfg.prFlow?.reviewers;
+  const reviewers = (Array.isArray(listed) ? listed : []).filter((r) => typeof r === 'string' && r).map((r) => r.toLowerCase());
+  if (laneOf(p.body) >= 2 && !reviewers.length) refuse('prFlow', 'rules.json names no trusted reviewer (prFlow.reviewers), so no verdict can count.');
+  else if (laneOf(p.body) >= 2) {
+    const verdicts = [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))
+      .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\n')[0]) }))
+      .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1));
+    const newest = verdicts.find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef));
+    if (!newest) refuse('prFlow', `Lane ${laneOf(p.body)} needs a PASS naming ${short}: have the same reviewer re-read ${short}.`);
+    else if (newest.m[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);
+  }
+  if (git(cwd, 'cat-file', '-e', `${head}:${liveFile(p.headRefName)}`) !== null)
+    refuse('liveState', `Delete ${liveFile(p.headRefName)} in the last commit before the review or the merge.`);
+  const pictures = (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, cfg.pictures?.paths));
+  if (merging && pictures.length) {
+    const approved = section(git(cwd, 'show', `${mainRef}:docs/superpowers/history.md`), 'Approved screens') ?? '';
+    if (!approved.includes(`#${p.number}`) || !approved.includes(short))
+      refuse('pictures', `This pull request changes pictures (${pictures.slice(0, 3).join(', ')}), and "Approved screens" in history.md on ${main} names no approval of #${p.number} at ${short}.`);
+  }
+}
+
+function bashChecks(ctx, command, refuse) {
+  let cwd = ctx.cwd;
+  for (const { words, heredoc } of parseShell(command)) {
+    const env = {}; const w = [...words];
+    while (w.length && /^\w+=/.test(w[0])) { const [k, ...v] = w.shift().split('='); env[k] = v.join('='); }
+    while (['env', 'command', 'sudo', 'time', 'exec'].includes(w[0])) w.shift();
+    if (w[0] === 'cd') { cwd = resolve(cwd, w[1] ?? homedir()); continue; }
+    if (w[0] === 'git') {
+      const gitOpts = []; let i = 1; let dir = cwd;
+      for (; i < w.length && w[i].startsWith('-'); i++) {
+        if (w[i] === '-C') dir = resolve(dir, w[++i]); else if (w[i] === '-c') gitOpts.push(w[++i]);
+      }
+      if (git(dir, 'rev-parse', '--show-toplevel') !== ctx.root) continue; // another repo's hooks judge its commands
+      const at = { ...ctx, cwd: dir }; const args = w.slice(i + 1);
+      if (w[i] === 'commit') commitChecks(at, args, env, gitOpts, heredoc, refuse);
+      if (w[i] === 'push') pushChecks(at, args, refuse);
+      if (['merge', 'pull'].includes(w[i]) && has(args, '--squash')) refuse('mergeMethod', 'Merge with a merge commit, never a squash.');
+    }
+    if (w[0] !== 'gh') continue;
+    const args = w.slice(2); const repo = values(args, '-R', '--repo').at(-1);
+    if (!repo && git(cwd, 'rev-parse', '--show-toplevel') !== ctx.root) continue;
+    const here = { ...ctx, cwd: git(cwd, 'rev-parse', '--show-toplevel') === ctx.root ? cwd : ctx.root };
+    if (w[1] === 'pr') {
+      const sub = args.shift(); const pr = args.find((a) => PR_REF.test(a));
+      const file = values(args, '-F', '--body-file').at(-1);
+      const body = values(args, '-b', '--body').at(-1) ?? (file === undefined ? null : file === '-' ? heredoc : readText(resolve(cwd, file)));
+      if (sub === 'create') createChecks(here, body, has(args, '--draft') || shortFlag(args, 'd'), repo, refuse);
+      if (sub === 'edit' && body !== null) bodyChecks(here, body, refuse);
+      if (sub === 'ready' && !has(args, '--undo')) gateChecks(here, pr, repo, false, refuse);
+      if (sub === 'merge' && !has(args, '--disable-auto')) {
+        if (!(has(args, '--merge') || shortFlag(args, 'm')) || has(args, '--squash', '--rebase') || shortFlag(args, 's') || shortFlag(args, 'r'))
+          refuse('mergeMethod', 'Merge with a merge commit: gh pr merge --merge.');
+        if (has(args, '--admin')) refuse('bypassFlags', 'Never merge with --admin: it skips the required checks.');
+        gateChecks(here, pr, repo, true, refuse);
+      }
+    }
+    if (w[1] === 'api') {
+      const method = values(args, '-X', '--method').at(-1)?.toUpperCase() ?? (args.some((a) => /^(-f|-F|--field|--raw-field|--input)$/.test(a)) ? 'POST' : 'GET');
+      const graphql = args[0] === 'graphql' && args.some((a) => /\b(mergePullRequest|enablePullRequestAutoMerge|markPullRequestReadyForReview|createPullRequest|updatePullRequest|createRef|updateRef|deleteRef)\b/.test(a));
+      if (graphql || (method !== 'GET' && args.some((a) => /(^|\/)(pulls|merges|git\/refs)(\/|$)/.test(a))))
+        refuse('bypassFlags', 'Use gh pr and git push for pull requests, merges and branches, so the hooks can check them.');
+    }
+  }
+}
+
+function mcpChecks(ctx, tool, input, refuse) {
+  const name = tool.split('__').at(-1);
+  const repo = input.owner && input.repo ? `${input.owner}/${input.repo}` : null;
+  if (!repo || !(git(ctx.root, 'remote', 'get-url', 'origin') ?? '').toLowerCase().includes(repo.toLowerCase())) return;
+  if (name === 'create_pull_request') createChecks(ctx, input.body ?? null, input.draft === true, repo, refuse);
+  if (name === 'update_pull_request') {
+    if (input.body !== undefined) bodyChecks(ctx, input.body, refuse);
+    if (input.draft === false) gateChecks(ctx, input.pullNumber, repo, false, refuse);
+  }
+  if (name === 'merge_pull_request' || name === 'enable_pr_auto_merge') {
+    if ((input.merge_method ?? input.mergeMethod ?? '').toLowerCase() !== 'merge') refuse('mergeMethod', 'Merge with a merge commit: merge_method "merge".');
+    gateChecks(ctx, input.pullNumber, repo, true, refuse);
+  }
+  if (['push_files', 'create_or_update_file', 'delete_file'].includes(name)) {
+    if (input.branch === ctx.main) refuse('defaultBranchPush', `Never push to ${ctx.main}: open a pull request.`);
+    if (ATTRIBUTION.some((re) => re.test(input.message ?? ''))) refuse('attribution', 'Take the Claude co-author, Claude-Session or "Generated with" line out of the commit message.');
+    if (!/^Checked: \S/m.test(input.message ?? '')) refuse('checked', 'Every commit carries a Checked: line naming what ran, or "Checked: none (<reason>)".');
+  }
+}
+
+// ---- Running a hook event. ----
+
+export function context(projectDir) {
+  const root = git(projectDir, 'rev-parse', '--show-toplevel');
+  if (!root) return null;
+  const cfg = JSON.parse(readText(join(root, '.claude/hooks/rules.json')) ?? readText(join(HERE, 'rules.json')) ?? '{}');
+  return { root, cwd: root, cfg, gitDir: git(root, 'rev-parse', '--absolute-git-dir'), main: cfg.defaultBranch ?? 'main', rules: ownerRules(readText(join(root, 'CLAUDE.md'))) };
+}
+
+export function judge(input) {
+  const ctx = context(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+  if (!ctx) return { code: 0 };
+  const refusals = []; const observed = [];
+  const refuse = (check, reason) => {
+    const mode = ctx.cfg[check]?.mode ?? 'enforce';
+    if (mode === 'enforce') refusals.push(`${check}: ${reason}`); else if (mode === 'observe') observed.push(`${check}: ${reason}`);
+  };
+  const event = input.hook_event_name;
+  const observeFile = join(ctx.gitDir, 'rules-observe.jsonl');
+  try {
+    if (event === 'PreToolUse' && input.tool_name === 'Bash') bashChecks({ ...ctx, cwd: input.cwd || ctx.root }, input.tool_input?.command ?? '', refuse);
+    if (event === 'PreToolUse' && /^mcp__.*github/i.test(input.tool_name ?? '')) mcpChecks(ctx, input.tool_name, input.tool_input ?? {}, refuse);
+    if (event === 'Stop' && !input.stop_hook_active) {
+      const last = JSON.parse(readText(join(ctx.gitDir, 'rules-checks.json')) ?? '[]').at(-1);
+      if (last && !last.ok) refuse('testsPass', `Your last check, ${last.name} at ${last.head}, failed. Fix it and run it again through check.mjs before you finish.`);
+    }
+  } catch (e) { refuse('hookError', `The rule hook failed (${e.message}). Report it; do not work around it.`); }
+  if (observed.length) appendFileSync(observeFile, observed.map((o) => JSON.stringify(o)).join('\n') + '\n');
+  if (refusals.length) return { code: 2, stderr: `Refused by the rule hooks:\n- ${refusals.join('\n- ')}\n` };
+  if (event === 'PostToolUse' && existsSync(observeFile)) {
+    const notes = lines(readFileSync(observeFile, 'utf8')).map((l) => JSON.parse(l));
+    writeFileSync(observeFile, '');
+    if (notes.length) return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `Observe (not blocking yet). The hooks would have refused:\n- ${notes.join('\n- ')}` } }) };
+  }
+  return { code: 0 };
+}
+
+// ---- Setup: --check, --install-user, --print-setup. ----
+
+function checkSetup(root) {
+  const blanks = [];
+  for (const file of ['CLAUDE.md', '.claude/hooks/rules.json'])
+    for (const m of (readText(join(root, file)) ?? '').matchAll(/\[[A-Z][A-Z0-9 _-]{2,}\]/g)) blanks.push(`${file}: ${m[0]}`);
+  const hooks = JSON.parse(readText(join(root, '.claude/settings.json')) ?? '{}').hooks ?? {};
+  for (const event of ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'])
+    if (!JSON.stringify(hooks[event] ?? []).includes('.claude/hooks/rules.mjs')) blanks.push(`.claude/settings.json: no ${event} hook runs rules.mjs`);
+  console.log(blanks.length ? `Left to fill:\n- ${blanks.join('\n- ')}` : 'No blank left.');
+  return blanks.length ? 1 : 0;
+}
+
+const LAUNCH = '$HOME/.claude/hooks/kit-rules-launch.mjs';
+const printSetup = () => `mkdir -p "$HOME/.claude/hooks"\ncat > "${LAUNCH}" <<'KIT_RULES_EOF'\n${readFileSync(join(HERE, 'launch.mjs'), 'utf8').trimEnd()}\nKIT_RULES_EOF\nnode "${LAUNCH}" --install-settings\n`;
+function installUser() {
+  const dest = join(homedir(), '.claude/hooks/kit-rules-launch.mjs');
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(HERE, 'launch.mjs'), dest);
+  return spawnSync(process.execPath, [dest, '--install-settings'], { stdio: 'inherit' }).status ?? 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const flag = process.argv[2];
+  if (flag === '--check') process.exit(checkSetup(git(process.cwd(), 'rev-parse', '--show-toplevel') ?? process.cwd()));
+  if (flag === '--install-user') process.exit(installUser());
+  if (flag === '--print-setup') { process.stdout.write(printSetup()); process.exit(0); }
+  let input;
+  try { input = JSON.parse(readFileSync(0, 'utf8') || '{}'); } catch {
+    console.log(JSON.stringify({ systemMessage: 'The rule hook could not read its input, so it checked nothing. Report it.' }));
+    process.exit(0);
+  }
+  const r = judge(input);
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exit(r.code);
+}
