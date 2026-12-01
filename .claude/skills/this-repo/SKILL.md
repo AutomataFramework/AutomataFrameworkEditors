@@ -32,7 +32,7 @@ package exists, with its exact version, when the piece that uses it is planned.
 
 ## Keys (names only)
 
-Actions secrets: `CLOUDFLARE_API_TOKEN`, `GATE_WEBHOOK_SECRET` (old gate, goes with it), `GRAPHIFY_TOKEN`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`. Variables: `CLOUDFLARE_ACCOUNT_ID`, `GATE_WORKER_URL` (old gate).
+Actions secrets: `CLOUDFLARE_API_TOKEN`, `GRAPHIFY_TOKEN`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`. Variables: `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Graphify
 

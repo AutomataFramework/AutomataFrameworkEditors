@@ -1,0 +1,4 @@
+- Task: remove the old gate Worker, its webhook and keys (lane 3)
+- Last commit: ddd3c99 (main), 2026-12-01 17:24 UTC
+- Next: plan audit; owner's typed yes for the Mac steps
+- Open decisions: owner's yes to delete the Worker, webhook, two keys and the old CI app
