@@ -23,3 +23,5 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 16:04 UTC: Graphify's last free slot goes to Examples, so Editors is not indexed (card). This replaces the 15:45 line for Editors. 16:17 UTC: "remove EditorsV1 from Graphify" to free that slot.
 - 2026-12-01 15:46 UTC: No store accounts yet; Stage 1 exports use free signing and emulators until the first game ships to a store (card).
 - 2026-12-01 16:07 UTC: Naming the owner's private game in a public repo is a soft rule now: "I don't really care if [it] is named, but try to avoid it." Avoid it; a slip is minor and needs no history rewrite.
+- 2026-12-01 16:34 UTC: "Use established programming and architectural design patterns whenever it makes sense to." Game patterns reference: https://gameprogrammingpatterns.com/contents.html
+- 2026-12-01 16:34 UTC: Fix the two hook gaps Graphify found on Framework #27 (launcher fails open; GraphQL merge via a variable) in a follow-up pull request (card).
