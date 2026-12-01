@@ -60,4 +60,14 @@ Nothing here can be undone, so it runs only on the owner's typed yes in the thre
 
 ## Execution log
 
-- (filled in as each step runs)
+- 17:29 UTC: owner typed "yes, delete the old gate". 17:33 UTC: owner typed "skip the pod check" (no RunPod key on
+  the Mac; Cloudflare analytics showed the Worker's cron succeeding every 10 minutes, 0 errors, 15:00-17:00 UTC).
+- Step 2: skipped by the owner, as above.
+- Step 3: hook 717431584 (the Worker's workers.dev URL, `workflow_job`, `workflow_run`) deleted; Editors has 0 repo hooks.
+- Step 4: `wrangler delete` succeeded; Cloudflare API read from the cloud: no `automata-editors-gate` script and no
+  `automata-editors-gate_GateLedger` namespace.
+- Step 5: `GATE_WEBHOOK_SECRET` and `GATE_WORKER_URL` deleted; `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` remain.
+- Step 6: App 5947327 `automataframework-editors-ci` has one installation (186368497), on Editors only; Examples' App
+  (5948143) untouched. Waiting on the owner's delete click, then the three files.
+- Not in the plan, reported to the owner: Editors secret `RUNPOD_API_KEY` (unused by `ci.yml`) and an older org App
+  `automata-editors-ci` (5912105).
