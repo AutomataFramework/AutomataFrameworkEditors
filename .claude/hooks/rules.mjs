@@ -111,6 +111,7 @@ export function values(args, short, long) {
   return out;
 }
 const has = (args, ...flags) => args.some((a) => flags.some((f) => a === f || a.startsWith(`${f}=`)));
+const withoutRepo = (args) => args.filter((a, i) => !/^(-R|--repo)$/.test(a) && !/^(-R.|--repo=)/.test(a) && !/^(-R|--repo)$/.test(args[i - 1] ?? ''));
 const shortFlag = (args, letter) => args.some((a) => new RegExp(`^-[a-zA-Z]*${letter}[a-zA-Z]*$`).test(a));
 
 export function section(body, heading) {
@@ -314,36 +315,39 @@ function gateChecks(ctx, pr, repo, merging, refuse) {
 const WRAPPERS = {
   env: { flags: ['-i', '-', '-0', '-v', '--ignore-environment', '--null', '--debug'], values: ['-u', '--unset', '-C', '--chdir', '-P', '-L', '-U'], split: ['-S', '--split-string'] },
   sudo: { flags: ['-E', '-H', '-n', '-S', '--preserve-env', '--set-home', '--non-interactive', '--stdin'], values: ['-u', '-g', '-C', '-h', '-p', '-D', '--user', '--group'] },
-  command: { flags: ['-p'] }, exec: { flags: ['-c', '-l'], values: ['-a'] }, nohup: {}, time: { flags: ['-p'] },
+  command: { flags: ['-p'], query: ['-v', '-V'] }, exec: { flags: ['-c', '-l'], values: ['-a'] }, nohup: {}, time: { flags: ['-p'] },
   nice: { values: ['-n', '--adjustment'] },
   timeout: { flags: ['--foreground', '--preserve-status', '-v', '--verbose'], values: ['-s', '-k', '--signal', '--kill-after'], operands: 1 },
 };
 
-// Strips NAME=value words and wrappers from the front of a simple command. Null when an option cannot be read and a
-// gh or git word follows, since the hooks cannot tell where the real command starts.
+// Strips NAME=value words and wrappers from the front of a simple command. Null when an option of a wrapper that can
+// take values cannot be read and a gh or git word follows, since the hooks cannot tell where the real command starts.
+const STRICT = ['env', 'sudo', 'exec', 'nice', 'timeout'];
 export function unwrap(words, dynamic, cwd) {
   let w = [...words]; let d = [...dynamic]; const env = {};
   const shift = () => { d.shift(); return w.shift(); };
   for (;;) {
     if (/^\w+=/.test(w[0] ?? '')) { const [k, ...v] = shift().split('='); env[k] = v.join('='); continue; }
-    const spec = WRAPPERS[w[0]];
-    if (!spec) return { words: w, dynamic: d, env, cwd };
+    const wrapper = w[0];
+    if (!Object.hasOwn(WRAPPERS, wrapper)) return { words: w, dynamic: d, env, cwd };
+    const spec = WRAPPERS[wrapper];
     shift();
     while (w.length && w[0].startsWith('-')) {
       const a = shift();
       if (a === '--') break;
       if (spec.flags?.includes(a)) continue;
+      if (spec.query?.includes(a)) return { words: [], dynamic: [], env, cwd }; // command -v runs nothing
       const long = /^(--[\w-]+)=([\s\S]*)$/.exec(a);
       const name = long ? long[1] : a.startsWith('--') ? a : a.slice(0, 2);
       const inline = long ? long[2] : !a.startsWith('--') && a.length > 2 ? a.slice(2) : undefined;
       if (spec.values?.includes(name)) {
         const value = inline ?? shift() ?? '';
-        if (['-C', '--chdir'].includes(name)) cwd = resolve(cwd, value);
+        if (wrapper === 'env' && ['-C', '--chdir'].includes(name)) cwd = resolve(cwd, value);
       } else if (spec.split?.includes(name)) {
         const dyn = inline === undefined ? d[0] : false; const value = inline ?? shift() ?? '';
         const parts = parseShell(value).flatMap((c) => c.words.map((word, i) => [word, dyn || c.dynamic[i]]));
         w = [...parts.map((p) => p[0]), ...w]; d = [...parts.map((p) => p[1]), ...d];
-      } else return w.some((x) => x === 'gh' || x === 'git') ? null : { words: [], dynamic: [], env, cwd };
+      } else if (STRICT.includes(wrapper)) return w.some((x) => x === 'gh' || x === 'git') ? null : { words: [], dynamic: [], env, cwd };
     }
     for (let k = 0; k < (spec.operands ?? 0); k++) shift();
   }
@@ -370,19 +374,23 @@ function bashChecks(ctx, command, refuse) {
       if (['merge', 'pull'].includes(w[i]) && has(args, '--squash')) refuse('mergeMethod', 'Merge with a merge commit, never a squash.');
     }
     if (w[0] !== 'gh') continue;
-    const args = w.slice(2);
+    // gh takes -R before the subcommand too (gh pr -R o/r merge 7), so the subcommand is the first other word.
+    const args = w[1] === 'api' ? w.slice(2) : withoutRepo(w.slice(2));
     const top = git(at, 'rev-parse', '--show-toplevel'); const inRepo = top === ctx.root;
     const here = { ...ctx, cwd: inRepo ? at : ctx.root };
     // gh api names its repository in the endpoint, not in -R or the folder, so it is judged from any folder.
     if (w[1] === 'api') { apiChecks(here, at, inRepo, env.GH_REPO, args, d.slice(2), heredoc && !heredocDynamic && !stdinOther ? heredoc : null, refuse); continue; }
     // The repo gh acts on: -R, else GH_REPO, else a pull request URL, else the folder's.
     const url = args.find((a) => /^https?:/.test(a) && PR_REF.test(a));
-    const named = values(args, '-R', '--repo').at(-1) ?? env.GH_REPO;
+    const named = values(w.slice(2), '-R', '--repo').at(-1) ?? env.GH_REPO;
     let slug = named ? slugOf(at, named) : url ? slugOf(at, null, url) : null;
     if (!slug && !inRepo) {
       if (top && hasHooks(top)) { ctx.handoff({ dir: top }); continue; }
       slug = top ? slugOf(top) : null; // a folder with no hooks is judged by the hooks of the repo its origin names
       if (!slug) continue;
+      // With no number, the hooks would read the pull request of another checkout's branch, not this folder's.
+      if (w[1] === 'pr' && ['ready', 'merge'].includes(args[0]) && !args.some((a) => PR_REF.test(a)))
+        { refuse('prFlow', 'Name the pull request (gh pr merge <number>) when the folder is not one of the repos with hooks.'); continue; }
     }
     if (slug && !sameSlug(slug, slugOf(ctx.root))) { ctx.handoff({ slug, gated: w[1] === 'pr' && ['ready', 'merge'].includes(args[0]) }); continue; }
     const repo = slug ? slugOf(ctx.root) : undefined;
@@ -557,7 +565,10 @@ function handOff(ctx, dirs, judged, input, refuse) {
   const deadline = handoffDeadline(STARTED, process.env.KIT_RULES_TIMEOUT_MS);
   for (const dir of dirs) {
     const r = spawnSync(process.execPath, [join(dir, '.claude/hooks/rules.mjs'), '--judged', ...list], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL' });
-    if (r.status === 2) refusals.push(...lines((r.stderr ?? '').replace(/^Refused by the rule hooks:\n/, '')).map((l) => `${dir}: ${l.replace(/^- /, '')}`));
+    if (r.status === 2) {
+      const said = lines((r.stderr ?? '').replace(/^Refused by the rule hooks:\n/, '')).map((l) => `${dir}: ${l.replace(/^- /, '')}`);
+      refusals.push(...(said.length ? said : [`${dir}: the rule hooks of ${dir} refused this call.`]));
+    }
     else if (r.status !== 0) refuse('hookError', `The rule hooks of ${dir} could not run (${r.error?.message ?? (r.signal ? `stopped by ${r.signal}` : `exit ${r.status}`)}). Report it; do not work around it.`);
   }
   return refusals;

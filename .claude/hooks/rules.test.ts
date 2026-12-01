@@ -614,7 +614,8 @@ describe('sibling repos: a command for another repo is judged by that repo\'s ow
     sh(plain, 'git', 'init', '-q'); sh(plain, 'git', 'remote', 'add', 'origin', join(root, 'o', 'sib.git'));
     const forms: [string, string][] = [[repo, 'gh pr merge 7 --merge -R o/sib'], [repo, 'GH_REPO=o/sib gh pr merge 7 --merge'],
       [repo, 'gh pr ready 7 -R o/sib'], [repo, 'gh pr merge https://github.com/o/sib/pull/7 --merge'],
-      [outside, 'gh pr merge https://github.com/o/sib/pull/7 --merge'], [plain, 'gh pr merge 7 --merge']];
+      [outside, 'gh pr merge https://github.com/o/sib/pull/7 --merge'], [plain, 'gh pr merge 7 --merge'],
+      [repo, 'gh pr -R o/sib merge 7 --merge'], [repo, 'gh pr --repo o/sib merge 7 --merge']];
     for (const [cwd, command] of forms) {
       expect([command, cwd, refused(at(cwd, command, none))]).toEqual([command, cwd, true]);
       expect([command, cwd, refused(at(cwd, command, byAnn))]).toEqual([command, cwd, true]);
@@ -624,6 +625,9 @@ describe('sibling repos: a command for another repo is judged by that repo\'s ow
     const a = commit('src/a.ts', 'a');
     expect(refused(bash('gh pr merge 5 --merge -R o/r', pr('o/r', 5, a, [['ann', `${a.slice(0, 7)} PASS`]])))).toBe(false);
     expect(refused(bash('gh pr merge 5 --merge -R o/r', pr('o/r', 5, a, [['sam', `${a.slice(0, 7)} PASS`]])))).toBe(true);
+    expect(refused(bash('gh pr -R o/r merge 5 --merge', pr('o/r', 5, a, [['sam', `${a.slice(0, 7)} PASS`]])))).toBe(true);
+    // With no number, a folder that is not this repo would be read on the sibling checkout's own branch: refused.
+    expect(refused(at(plain, 'gh pr merge --merge', bySam))).toBe(true);
   }, 30000);
   test('git -C and cd into a sibling meet the sibling\'s checks', () => {
     expect(refused(bash('git -C ../sib push origin main'))).toBe(true);
@@ -663,6 +667,9 @@ describe('sibling repos: a command for another repo is judged by that repo\'s ow
     const crashed = bash(`gh api repos/o/sib/pulls/7/merge ${MERGE}`, bySam);
     expect(crashed.status).toBe(2);
     expect(crashed.text).toContain(sib.dir);
+    // A refusal with no reason is still a refusal.
+    writeFileSync(join(sib.dir, '.claude/hooks/rules.mjs'), 'process.exit(2)');
+    expect(refused(bash(`gh api repos/o/sib/pulls/7/merge ${MERGE}`, bySam))).toBe(true);
     writeFileSync(join(sib.dir, '.claude/hooks/rules.mjs'), 'setInterval(() => {}, 1000)');
     expect(refused(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `gh api repos/o/sib/pulls/7/merge ${MERGE}` } }, bySam, repo, { KIT_RULES_TIMEOUT_MS: '500' }))).toBe(true);
     const { handoffDeadline } = await import(join(repo, '.claude/hooks/rules.mjs'));
@@ -706,11 +713,14 @@ describe('sibling repos: a command for another repo is judged by that repo\'s ow
       "env -S 'gh pr merge 5 --squash'", 'env -C ../sib git push origin main', 'env -i gh pr merge 5 --squash',
       'sudo -u root git push -f origin x', 'sudo -E -- git push -f origin x', 'nice -n 5 git push -f origin feature',
       'timeout 60 git push -f origin x', 'timeout -s KILL 60 git push -f origin x', 'env --bogus git push origin feature',
-      'env GIT_AUTHOR_NAME=Bob git commit -m "x\n\nChecked: lint"'])
+      'env GIT_AUTHOR_NAME=Bob git commit -m "x\n\nChecked: lint"', 'sudo -C 3 git push -f origin main', 'sudo -C 3 gh pr merge 7 --squash'])
       expect([command, refused(bash(command))]).toEqual([command, true]);
     expect(refused(bash('env GH_REPO=o/sib gh pr merge 7 --merge', none))).toBe(true);
     expect(refused(bash('env GH_REPO=o/sib gh pr merge 7 --merge', bySam))).toBe(false);
     expect(refused(bash('env X=1 git push origin feature'))).toBe(false);
     expect(refused(bash('timeout 60 git push origin feature'))).toBe(false);
+    // command -v runs nothing, and an unknown option of command or time is not refused.
+    for (const command of ['command -v git', 'command -v gh >/dev/null && echo ok', 'command -V gh', 'time -v git status', 'constructor gh pr merge 5 --merge'])
+      expect([command, refused(bash(command))]).toEqual([command, false]);
   }, 30000);
 });
