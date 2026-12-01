@@ -25,4 +25,7 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 16:07 UTC: Naming the owner's private game in a public repo is a soft rule now: "I don't really care if [it] is named, but try to avoid it." Avoid it; a slip is minor and needs no history rewrite.
 - 2026-12-01 16:34 UTC: "Use established programming and architectural design patterns whenever it makes sense to." Game patterns reference: https://gameprogrammingpatterns.com/contents.html
 - 2026-12-01 16:34 UTC: Fix the two hook gaps Graphify found on Framework #27 (launcher fails open; GraphQL merge via a variable) in a follow-up pull request (card).
+- 2026-12-01 16:39 UTC: "The game programming patterns should also used for the framework itself": Stage 1a, which moves the built code onto the stack, starts with an audit of refactor opportunities for design patterns.
+- 2026-12-01 16:47 UTC: Editors goes public for now ("we'll go private once we get real work done"), instead of a GitHub Team upgrade; it gets the same main ruleset and merge queue as the other repos. Replaces the 15:45 line on Editors.
+- 2026-12-01 16:49 UTC: "Yes to both" (Stage 0 spike card): one test room server on the owner's Fly.io account, smallest machine, stopped when idle, stop and report past $5 a month; one test game on the owner's Ruken maker account, test play only, never sent live, with the room host as its one website.
 - 2026-12-01 17:21 UTC: "You don't need to ask me permission to merge things": no merge cards. Merge once the review passes and CI is green, then report.

@@ -1,12 +1,14 @@
 # `lint`, `typecheck` and `test` run side by side; `rules` checks the kit's hooks and rules files; `commit-authors`
 # checks the names and words of a pull request. `gate` is the one check that collects them: it passes only when
-# every job that applies ran and passed. Every action is pinned to a commit. This repo is private on GitHub's free
-# plan (owner, 2026-12-01), so nothing can require `gate`; the owner merges by hand once it is green.
+# every job that applies ran and passed. Every action is pinned to a commit. This repo is public for now (owner,
+# 2026-12-01 16:47 UTC): ruleset 28494370 requires `gate` and merges through the merge queue, so CI also runs on
+# `merge_group`.
 name: ci
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
   push:
     branches: [main]
 
@@ -75,6 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
 
   gate:
     needs: [checks, rules, commit-authors]
