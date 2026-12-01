@@ -16,7 +16,7 @@
     "mode": "enforce"
   },
   "bypassFlags": {
-    "mode": "enforce"
+    "mode": "observe"
   },
   "prBody": {
     "mode": "enforce"

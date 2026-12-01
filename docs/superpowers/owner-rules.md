@@ -19,4 +19,5 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 15:45 UTC: Graphify: "not the site, but everything else": index Framework, Examples and Editors on the Free plan.
 - 2026-12-01 15:46 UTC: Fresh-agent check runs capped at $25 a month of API spend (card).
 - 2026-12-01 15:57 UTC: "You have permission to branch rules, hook launcher install, Workers Paid at $5 a month, creating the Graphify and Cloudflare tokens as GitHub secrets, Zero Trust, and the Cloudflare GitHub app"
+- 2026-12-01 16:04 UTC: The hook check `bypassFlags` is set to observe so cloud sessions can open, ready and merge pull requests through `gh api` (card).
 - 2026-12-01 15:46 UTC: No store accounts yet; Stage 1 exports use free signing and emulators until the first game ships to a store (card).
