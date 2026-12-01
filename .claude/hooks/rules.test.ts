@@ -87,13 +87,20 @@ describe('commits', () => {
     expect(refused(bash(`${AS_ANN} commit -na -m "x\n\nChecked: lint"`))).toBe(true);
     expect(refused(bash(`${AS_ANN} commit -am "x\n\nChecked: lint"`))).toBe(false);
     expect(refused(bash(`${AS_ANN} commit -Sn -m "x\n\nChecked: lint"`))).toBe(false); // n is the key id
+    // Review 1, nit 2: a message word that starts with -n is a value, not an option.
+    expect(refused(bash(`${AS_ANN} commit -m "Subject" -m "- did one thing\n\nChecked: lint"`))).toBe(false);
+    expect(refused(bash(`${AS_ANN} commit -m "- one\n\nChecked: lint"`))).toBe(false);
+    expect(refused(bash(`${AS_ANN} commit -m "-n is a word\n\nChecked: lint"`))).toBe(false);
   });
   test('git long options: a unique prefix is the whole option, as git takes it', () => {
     expect(refused(bash(`${AS_ANN} commit --no-veri -m "x\n\nChecked: lint"`))).toBe(true);
     expect(refused(bash(`${AS_ANN} commit --auth="Bob <bob@example.com>" -m "x\n\nChecked: lint"`))).toBe(true);
-    for (const cmd of ['git push --mirr origin', 'git push --force-w origin feature', 'git merge --squa main', 'git pull --squ origin main'])
+    // Review 1, finding 1: -S (and pull's -r and -j) take only an attached value, so --squa after -Sm is an option.
+    for (const cmd of ['git push --mirr origin', 'git push --force-w origin feature', 'git merge --squa main', 'git pull --squ origin main',
+      'git merge -Sm --squa main', 'git merge -Ss --squa main', 'git pull -Ss --squ origin main', 'git pull -os --squ origin main'])
       expect([cmd, refused(bash(cmd))]).toEqual([cmd, true]);
-    for (const cmd of ['git push origin feature', 'git merge --no-ff main', `${AS_ANN} commit -m "--auth is a word\n\nChecked: lint"`, `${AS_ANN} commit -m "--auth=x\n\nChecked: lint"`,`${AS_ANN} commit --mess="x\n\nChecked: lint"`])
+    for (const cmd of ['git push origin feature', 'git merge --no-ff main', `${AS_ANN} commit -m "--auth is a word\n\nChecked: lint"`, `${AS_ANN} commit -m "--auth=x\n\nChecked: lint"`,`${AS_ANN} commit --mess="x\n\nChecked: lint"`,
+      'git merge -m --squa main', 'git pull -o --squ origin main'])
       expect([cmd, refused(bash(cmd))]).toEqual([cmd, false]);
   });
   test('liveState: the live file keeps its four lines', () => {
@@ -330,6 +337,25 @@ describe('ready and merge', () => {
       expect([cmd, refused(bash(cmd, none))]).toEqual([cmd, true]);
     expect(refused(bash('gh pr -dRo/missing merge 7 --merge', pr7))).toBe(true);
     for (const cmd of ['gh pr -R o/r merge 5 --merge', 'gh pr --repo=o/r ready 5'])
+      expect([cmd, refused(bash(cmd, pass))]).toEqual([cmd, false]);
+  });
+  test('review 1: a flag before api or pr, and the word a gh pr flag takes, are read as gh reads them', () => {
+    const rules = JSON.parse(readFileSync(`${HOOKS}/rules.json`, 'utf8'));
+    write('.claude/hooks/rules.json', JSON.stringify({ ...rules, prFlow: { ...rules.prFlow, reviewers: ['ann'] } }));
+    const a = commit('src/a.ts', 'a');
+    const pass = view(a, [`${a.slice(0, 7)} PASS`]); const none = view(a, []);
+    const pr7 = { 'pr view': { ...pass['pr view'], number: 7 } };
+    // Finding 3: cobra hands a flag written before api or pr to it, so the hooks cannot read it.
+    for (const cmd of ['gh -XPUT api repos/o/r/pulls/5/merge -f merge_method=squash', 'gh -X PUT api repos/o/r/pulls/5/merge -f merge_method=squash',
+      'gh -sd pr merge 5', 'gh --squash=true pr merge 5'])
+      expect([cmd, refused(bash(cmd, pass))]).toEqual([cmd, true]);
+    expect(refused(bash('gh --version'))).toBe(false);
+    // Finding 4: the word -t, --subject or another value flag takes is a title, never a flag or the repository.
+    expect(refused(bash('gh pr merge 5 --squash -t --disable-auto', pass))).toBe(true);
+    expect(refused(bash('gh pr merge 5 --merge --subject --disable-auto', none))).toBe(true);
+    const sib = bash('gh pr merge 7 --merge -R o/missing -t --repo=o/r', pr7);
+    expect([refused(sib), sib.text.includes('o/missing')]).toEqual([true, true]);
+    for (const cmd of ['gh pr merge 5 --merge -t --squash', 'gh pr merge 5 --merge -b -s', 'gh pr merge 5 -mt--admin'])
       expect([cmd, refused(bash(cmd, pass))]).toEqual([cmd, false]);
   });
   test('prFlow: a PASS carries through notes-only commits and clean merges of main, not code', () => {

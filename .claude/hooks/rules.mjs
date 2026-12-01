@@ -114,10 +114,12 @@ export function values(args, short, long) {
 // (after one = when more follows) or, when the word ends, the next word. This spells the words out plainly (-iXPUT is
 // -i -X PUT), so every check reads one spelling. The word a value flag takes is copied as it is, whatever it looks like
 // (--jq -iXGET is a query). Null when a letter is not in the table or a bool is given =value (--undo=false is off to
-// pflag): the hooks cannot read it as gh does. Nothing after a bare -- is touched.
+// pflag): the hooks cannot read it as gh does. Nothing after a bare -- is touched. `values` holds where each value word
+// is in `words`; its flag is the word just before it.
 export function expandShort(words, dynamic, { bools, takes, longBools = [], longTakes = [] }) {
-  const w = []; const d = [];
+  const w = []; const d = []; const vals = [];
   const copy = (i, word = words[i]) => { w.push(word); d.push(dynamic[i]); };
+  const valueAt = (i, word) => { vals.push(w.length); copy(i, word); };
   for (let i = 0; i < words.length; i++) {
     const a = words[i];
     if (a === '--') { words.slice(i).forEach((_, k) => copy(i + k)); break; }
@@ -125,7 +127,7 @@ export function expandShort(words, dynamic, { bools, takes, longBools = [], long
       const [name, ...value] = a.split('=');
       if (value.length && longBools.includes(name)) return null;
       copy(i);
-      if (!value.length && longTakes.includes(name) && i + 1 < words.length) copy(++i);
+      if (!value.length && longTakes.includes(name) && i + 1 < words.length) valueAt(++i);
       continue;
     }
     if (!/^-./.test(a)) { copy(i); continue; }
@@ -133,23 +135,24 @@ export function expandShort(words, dynamic, { bools, takes, longBools = [], long
       const c = a[k]; const rest = a.slice(k + 1);
       if (takes.includes(c)) {
         copy(i, `-${c}`);
-        if (rest) copy(i, rest.length > 1 && rest[0] === '=' ? rest.slice(1) : rest);
-        else if (i + 1 < words.length) copy(++i);
+        if (rest) valueAt(i, rest.length > 1 && rest[0] === '=' ? rest.slice(1) : rest);
+        else if (i + 1 < words.length) valueAt(++i);
         break;
       }
       if (!bools.includes(c) || (rest.length > 1 && rest[0] === '=')) return null;
       copy(i, `-${c}`);
     }
   }
-  return { words: w, dynamic: d };
+  return { words: w, dynamic: d, values: vals };
 }
 
 // git takes any unique prefix of a long option (--mirr is --mirror); gh does not. This writes a prefix of a name the
 // checks read as that name. Every name is a real option of the command, so a prefix the table cannot settle to one
 // name is one git refuses as ambiguous, and taking the first refuses nothing git would run. The word a value option
-// takes (after -m, --message, or a group ending in a value letter like -am) is copied as it is.
+// takes (after -m, --message, or a group ending in a value letter like -am, not -Sm) is copied as it is. `options` is
+// the words that are options, without those values or anything after a bare --.
 export function expandLong(words, { names, takes, letters, optional = '' }) {
-  const out = [];
+  const out = []; const options = [];
   const ends = new RegExp(`^-[^-${letters}${optional}]*[${letters}]$`);
   for (let i = 0; i < words.length; i++) {
     const a = words[i];
@@ -157,18 +160,20 @@ export function expandLong(words, { names, takes, letters, optional = '' }) {
     const m = /^--([a-z][a-z-]*)(=[\s\S]*)?$/.exec(a);
     const full = m && !names.includes(`--${m[1]}`) ? names.find((n) => n.startsWith(`--${m[1]}`)) : undefined;
     const word = full ? full + (m[2] ?? '') : a;
-    out.push(word);
+    out.push(word); options.push(word);
     if ((takes.includes(word) || ends.test(word)) && i + 1 < words.length) out.push(words[++i]);
   }
-  return out;
+  return { words: out, options };
 }
+// letters: a short option whose value is the rest of the word or the next word; optional: one whose value can only be
+// attached (-Sm signs with key m), so a group with it before a value letter takes no next word.
 const GIT_FLAGS = {
   commit: { names: ['--no-verify', '--author', '--message', '--file', '--amend', '--all'], letters: 'mFcCt', optional: 'Su',
     takes: ['-m', '-F', '-c', '-C', '-t', '--message', '--file', '--author', '--template', '--reuse-message', '--reedit-message', '--date', '--fixup', '--squash', '--cleanup', '--trailer', '--pathspec-from-file'] },
   push: { names: ['--force', '--force-with-lease', '--force-if-includes', '--mirror', '--all', '--no-verify'], letters: 'o',
     takes: ['-o', '--repo', '--receive-pack', '--exec', '--push-option'] },
-  merge: { names: ['--squash'], letters: 'mFsX', takes: ['-m', '-F', '-s', '-X', '--message', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup'] },
-  pull: { names: ['--squash'], letters: 'sX', takes: ['-s', '-X', '--strategy', '--strategy-option', '--upload-pack', '--depth', '--shallow-since', '--shallow-exclude'] },
+  merge: { names: ['--squash'], letters: 'mFsX', optional: 'S', takes: ['-m', '-F', '-s', '-X', '--message', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup'] },
+  pull: { names: ['--squash'], letters: 'sXo', optional: 'Srj', takes: ['-s', '-X', '--strategy', '--strategy-option', '--server-option', '--upload-pack', '--depth', '--shallow-since', '--shallow-exclude'] },
 };
 // gh's flags per command, from gh <cmd> --help (gh 2.89.0); -h and --help print help and send nothing.
 const GH_API_FLAGS = { bools: 'ih', takes: 'fFXHqtp', longBools: ['--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'],
@@ -273,10 +278,11 @@ const LIVE_LINES = [/task/i, /last commit/i, /next step/i, /open decisions?/i];
 
 // ---- The checks. Each calls refuse(check, reason) for what its rule forbids. ----
 
-function commitChecks(ctx, args, env, gitOpts, heredoc, refuse) {
+function commitChecks(ctx, args, options, env, gitOpts, heredoc, refuse) {
   const { cwd, rules, cfg } = ctx;
-  // -n in a group counts until a letter that takes the rest of the word as its value (-anm yes, -mn and -Sn no).
-  if (has(args, '--no-verify') || args.some((a) => /^-[^-mFcCtSu]*n/.test(a))) refuse('bypassFlags', 'Commit without --no-verify: the checks it skips are the rules.');
+  // -n in a group counts until a letter that takes the rest of the word as its value (-anm yes, -mn and -Sn no). A
+  // value word (-m "- one") is not an option.
+  if (has(options, '--no-verify') || options.some((a) => /^-[^-mFcCtSu]*n/.test(a))) refuse('bypassFlags', 'Commit without --no-verify: the checks it skips are the rules.');
   const want = rules.author;
   if (!want) refuse('identity', 'CLAUDE.md names no commit author (Identity): fill it in as Name <email> first.');
   else {
@@ -439,12 +445,17 @@ function bashChecks(ctx, command, refuse) {
       }
       const top = git(dir, 'rev-parse', '--show-toplevel');
       if (top !== ctx.root) { if (top) ctx.handoff({ dir: top }); continue; } // that repo's own hooks judge it
-      const here = { ...ctx, cwd: dir }; const args = Object.hasOwn(GIT_FLAGS, w[i]) ? expandLong(w.slice(i + 1), GIT_FLAGS[w[i]]) : w.slice(i + 1);
-      if (w[i] === 'commit') commitChecks(here, args, env, gitOpts, heredoc, refuse);
+      const here = { ...ctx, cwd: dir };
+      const { words: args, options } = Object.hasOwn(GIT_FLAGS, w[i]) ? expandLong(w.slice(i + 1), GIT_FLAGS[w[i]]) : { words: w.slice(i + 1) };
+      if (w[i] === 'commit') commitChecks(here, args, options, env, gitOpts, heredoc, refuse);
       if (w[i] === 'push') pushChecks(here, args, refuse);
       if (['merge', 'pull'].includes(w[i]) && has(args, '--squash')) refuse('mergeMethod', 'Merge with a merge commit, never a squash.');
     }
     if (w[0] !== 'gh') continue;
+    // cobra hands a flag written before api or pr to it (gh -XPUT api … is a PUT, gh -sd pr merge 5 a squash).
+    if (w[1]?.startsWith('-') && w.slice(2).some((a) => !a.startsWith('-'))) {
+      refuse('prFlow', `The hooks cannot read a flag written before the gh command: write it after the command, ${UNSEEN}`); continue;
+    }
     // cobra gives flags written before the subcommand to the subcommand (gh pr -dm merge 5 is a merge), so before a
     // gated one only -R may stand. After it, the words are spelled out, so -dRo/sib names o/sib.
     if (w[1] === 'pr' && w.slice(2).some((a) => a === 'merge' || a === 'ready')) {
@@ -455,7 +466,12 @@ function bashChecks(ctx, command, refuse) {
       const table = Object.hasOwn(GH_PR_FLAGS, w[subAt]) ? GH_PR_FLAGS[w[subAt]] : null;
       const spelled = table && expandShort(w.slice(subAt + 1), d.slice(subAt + 1), table);
       if (table && !spelled) { refuse('prFlow', `The hooks cannot read the flags of this gh pr ${w[subAt]} (a letter gh does not have, or a flag given =value), ${UNSEEN}`); continue; }
-      if (spelled) { w.splice(subAt + 1, Infinity, ...spelled.words); d.splice(subAt + 1, Infinity, ...spelled.dynamic); }
+      // The word a flag takes is its value (-t --disable-auto is a title): only -R's is read, so the rest go, flag and all.
+      if (spelled) {
+        const drop = new Set(spelled.values.filter((k) => !/^(-R|--repo)$/.test(spelled.words[k - 1])).flatMap((k) => [k - 1, k]));
+        const keep = (_, k) => !drop.has(k);
+        w.splice(subAt + 1, Infinity, ...spelled.words.filter(keep)); d.splice(subAt + 1, Infinity, ...spelled.dynamic.filter(keep));
+      }
     }
     // gh takes -R before the subcommand too (gh pr -R o/r merge 7), so the subcommand is the first other word.
     const args = w[1] === 'api' ? w.slice(2) : withoutRepo(w.slice(2));
