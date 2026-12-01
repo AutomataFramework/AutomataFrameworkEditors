@@ -33,11 +33,11 @@ const config = (changes: Record<string, object> = {}) => {
   write('.claude/hooks/rules.json', JSON.stringify(rules));
 };
 
-function hook(input: object, gh: Record<string, unknown> = {}, cwd = repo) {
+function hook(input: object, gh: Record<string, unknown> = {}, cwd = repo, env: Record<string, string> = {}, args: string[] = []) {
   const answers = Object.fromEntries(Object.entries(gh).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-  const r = spawnSync('node', [join(repo, '.claude/hooks/rules.mjs')], {
+  const r = spawnSync('node', [join(repo, '.claude/hooks/rules.mjs'), ...args], {
     input: JSON.stringify({ cwd, ...input }), encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, PATH: `${bin}:${process.env.PATH}`, FAKE_GH: JSON.stringify(answers) },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, PATH: `${bin}:${process.env.PATH}`, FAKE_GH: JSON.stringify(answers), ...env },
   });
   return { status: r.status, text: `${r.stdout}${r.stderr}` };
 }
@@ -263,8 +263,10 @@ describe('ready and merge', () => {
     expect(refused(bash('gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=merge', pass))).toBe(false);
     expect(refused(bash('cd / && gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
     expect(refused(bash('GH_REPO=o/r gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
-    expect(refused(bash('GH_REPO=o/other gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
-    expect(refused(bash('gh api -X PUT repos/{owner}/other/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
+    // Another repo of the same owner is handed to that repo's hooks; with no copy of it next to this one, refused.
+    expect(refused(bash('GH_REPO=o/other gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('gh api -X PUT repos/{owner}/other/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('GH_REPO=x/other gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
     expect(refused(bash("gh api -X PUT 'repos/o/r/pulls/5/merge?merge_method=squash' -f merge_method=merge", pass))).toBe(true);
     // Turning auto-merge off is not a merge.
     expect(refused(bash('gh api -X DELETE repos/o/r/pulls/5/ccr/auto_merge', none))).toBe(false);
@@ -551,4 +553,174 @@ describe('setup', () => {
     expect(spawnSync('bash', ['-c', setup], { cwd: mkdtempSync(join(tmpdir(), 'kit-empty-')), env: { ...process.env, HOME: home } }).status).toBe(0);
     expect(JSON.stringify(JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')).hooks.Stop)).toContain('kit-rules-launch.mjs');
   });
+});
+
+describe('sibling repos: a command for another repo is judged by that repo\'s own hooks', () => {
+  // Each case runs a hook per repo, so these take longer than bun's 5 s default.
+  // A sibling next to the test repo, with the same hooks and its own trusted reviewer, so a test can tell whose rules
+  // judged: the test repo trusts ann, each sibling the login given here.
+  const sibling = (name: string, reviewer: string) => {
+    const dir = join(root, name);
+    sh(root, 'git', 'init', '-q', '--bare', '-b', 'main', join(root, 'o', `${name}.git`));
+    mkdirSync(join(dir, '.claude/hooks'), { recursive: true });
+    const sg = (...args: string[]) => sh(dir, 'git', ...args);
+    sg('init', '-q', '-b', 'main'); sg('config', 'user.name', 'Ann'); sg('config', 'user.email', 'ann@example.com');
+    sg('remote', 'add', 'origin', join(root, 'o', `${name}.git`));
+    for (const f of ['rules.mjs', 'launch.mjs', 'check.mjs']) copyFileSync(`${HOOKS}/${f}`, join(dir, '.claude/hooks', f));
+    copyFileSync(SETTINGS, join(dir, '.claude/settings.json'));
+    writeFileSync(join(dir, 'CLAUDE.md'), CLAUDE_MD);
+    const rules = JSON.parse(readFileSync(`${HOOKS}/rules.json`, 'utf8'));
+    for (const key of Object.keys(rules)) if (rules[key].mode) rules[key].mode = 'enforce';
+    rules.prFlow = { ...rules.prFlow, reviewers: [reviewer] };
+    writeFileSync(join(dir, '.claude/hooks/rules.json'), JSON.stringify(rules));
+    writeFileSync(join(dir, 'README.md'), 'hi\n');
+    sg('add', '-A'); sg('commit', '-q', '-m', 'Start\n\nChecked: none (test)'); sg('push', '-q', 'origin', 'main');
+    sg('checkout', '-q', '-b', 'feature');
+    writeFileSync(join(dir, 'a.ts'), 'a'); sg('add', '-A'); sg('commit', '-q', '-m', 'Change\n\nChecked: none (test)');
+    return { dir, head: sg('rev-parse', 'HEAD') };
+  };
+  // A pull request over REST (GraphQL closed, as in the cloud), its comments as [login, body] pairs.
+  const pr = (slug: string, n: number, head: string, notes: [string, string][]) => ({
+    [`api repos/${slug}/pulls/${n}`]: { number: n, head: { ref: 'feature', sha: head }, body: GOOD_BODY },
+    [`api --paginate --slurp repos/${slug}/issues/${n}/comments`]: [notes.map(([login, body], k) => ({ body, created_at: `2026-01-01T0${k}:00:00Z`, user: { login }, author_association: 'MEMBER' }))],
+    [`api --paginate --slurp repos/${slug}/pulls/${n}/reviews`]: [[]],
+    [`api --paginate --slurp repos/${slug}/pulls/${n}/files`]: [[]],
+  });
+  const at = (cwd: string, command: string, gh: Record<string, unknown> = {}, env: Record<string, string> = {}, args: string[] = []) =>
+    hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, gh, cwd, env, args);
+  const MERGE = '-X PUT -f merge_method=merge';
+  let sib: { dir: string; head: string };
+  let none: Record<string, unknown>; let byAnn: Record<string, unknown>; let bySam: Record<string, unknown>;
+  beforeEach(() => {
+    sib = sibling('sib', 'sam');
+    none = pr('o/sib', 7, sib.head, []);
+    byAnn = pr('o/sib', 7, sib.head, [['ann', `${sib.head.slice(0, 7)} PASS`]]);
+    bySam = pr('o/sib', 7, sib.head, [['sam', `${sib.head.slice(0, 7)} PASS`]]);
+  });
+
+  test('gh api merge, auto-merge and mark-ready routes on a sibling need the sibling\'s own PASS', () => {
+    for (const route of ['merge', 'ccr/auto_merge']) for (const path of [`repos/o/sib/pulls/7/${route}`, `repos/O/SIB/pulls/7/${route}`, `/repos/o/sib/pulls/7/${route}`]) {
+      expect([path, refused(bash(`gh api ${path} ${MERGE}`, none))]).toEqual([path, true]);
+      expect([path, refused(bash(`gh api ${path} ${MERGE}`, byAnn))]).toEqual([path, true]);
+      expect([path, refused(bash(`gh api ${path} ${MERGE}`, bySam))]).toEqual([path, false]);
+    }
+    expect(refused(bash('gh api -X POST repos/o/sib/pulls/7/ccr/ready_for_review', none))).toBe(true);
+    expect(refused(bash('gh api -X POST repos/o/sib/pulls/7/ccr/ready_for_review', bySam))).toBe(false);
+    expect(refused(bash('gh api repos/o/sib/pulls/7/merge -X PUT -f merge_method=squash', bySam))).toBe(true);
+  }, 30000);
+  test('gh pr with -R, GH_REPO, a URL or a hookless folder whose origin is the sibling', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'kit-out-'));
+    const plain = join(root, 'plain'); mkdirSync(plain);
+    sh(plain, 'git', 'init', '-q'); sh(plain, 'git', 'remote', 'add', 'origin', join(root, 'o', 'sib.git'));
+    const forms: [string, string][] = [[repo, 'gh pr merge 7 --merge -R o/sib'], [repo, 'GH_REPO=o/sib gh pr merge 7 --merge'],
+      [repo, 'gh pr ready 7 -R o/sib'], [repo, 'gh pr merge https://github.com/o/sib/pull/7 --merge'],
+      [outside, 'gh pr merge https://github.com/o/sib/pull/7 --merge'], [plain, 'gh pr merge 7 --merge'],
+      [repo, 'gh pr -R o/sib merge 7 --merge'], [repo, 'gh pr --repo o/sib merge 7 --merge']];
+    for (const [cwd, command] of forms) {
+      expect([command, cwd, refused(at(cwd, command, none))]).toEqual([command, cwd, true]);
+      expect([command, cwd, refused(at(cwd, command, byAnn))]).toEqual([command, cwd, true]);
+      expect([command, cwd, refused(at(cwd, command, bySam))]).toEqual([command, cwd, false]);
+    }
+    // This repo's own slug is still judged here, by ann.
+    const a = commit('src/a.ts', 'a');
+    expect(refused(bash('gh pr merge 5 --merge -R o/r', pr('o/r', 5, a, [['ann', `${a.slice(0, 7)} PASS`]])))).toBe(false);
+    expect(refused(bash('gh pr merge 5 --merge -R o/r', pr('o/r', 5, a, [['sam', `${a.slice(0, 7)} PASS`]])))).toBe(true);
+    expect(refused(bash('gh pr -R o/r merge 5 --merge', pr('o/r', 5, a, [['sam', `${a.slice(0, 7)} PASS`]])))).toBe(true);
+    // With no number, a folder that is not this repo would be read on the sibling checkout's own branch: refused.
+    expect(refused(at(plain, 'gh pr merge --merge', bySam))).toBe(true);
+  }, 30000);
+  test('git -C and cd into a sibling meet the sibling\'s checks', () => {
+    expect(refused(bash('git -C ../sib push origin main'))).toBe(true);
+    expect(refused(bash('cd ../sib && git push -f origin x'))).toBe(true);
+    expect(refused(bash('git -C ../sib commit -m "x"'))).toBe(true);
+    expect(refused(bash('git -C ../sib push origin feature'))).toBe(false);
+  }, 30000);
+  test('the GitHub tools: exact slugs, so o/rs is not o/r', () => {
+    const rs = sibling('rs', 'rex');
+    const mcp = (cwdRepo: string, slug: string, n: number, gh: Record<string, unknown>) => {
+      const [owner, name] = slug.split('/');
+      const r = spawnSync('node', [join(cwdRepo, '.claude/hooks/rules.mjs')], {
+        input: JSON.stringify({ cwd: cwdRepo, hook_event_name: 'PreToolUse', tool_name: 'mcp__github__merge_pull_request', tool_input: { owner, repo: name, pullNumber: n, merge_method: 'merge' } }),
+        encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: cwdRepo, PATH: `${bin}:${process.env.PATH}`, FAKE_GH: JSON.stringify(Object.fromEntries(Object.entries(gh).map(([k, v]) => [k, JSON.stringify(v)]))) },
+      });
+      return r.status === 2;
+    };
+    expect(mcp(repo, 'o/sib', 7, none)).toBe(true);
+    expect(mcp(repo, 'o/sib', 7, bySam)).toBe(false);
+    expect(mcp(repo, 'o/rs', 7, pr('o/rs', 7, rs.head, [['ann', `${rs.head.slice(0, 7)} PASS`]]))).toBe(true);
+    expect(mcp(repo, 'o/rs', 7, pr('o/rs', 7, rs.head, [['rex', `${rs.head.slice(0, 7)} PASS`]]))).toBe(false);
+    const a = commit('src/a.ts', 'a');
+    expect(mcp(rs.dir, 'o/r', 5, pr('o/r', 5, a, [['ann', `${a.slice(0, 7)} PASS`]]))).toBe(false);
+    expect(mcp(rs.dir, 'o/r', 5, pr('o/r', 5, a, [['rex', `${a.slice(0, 7)} PASS`]]))).toBe(true);
+  }, 30000);
+  test('a gated call on a same-owner repo with no copy next to this one is refused; others go through', () => {
+    const missing = bash(`gh api repos/o/missing/pulls/1/merge ${MERGE}`);
+    expect(missing.status).toBe(2);
+    expect(missing.text).toContain('o/missing');
+    expect(refused(bash('gh pr merge 1 --merge -R o/missing'))).toBe(true);
+    expect(refused(bash('gh pr merge https://github.com/o/missing/pull/1 --merge'))).toBe(true);
+    expect(refused(bash('gh api repos/o/missing/issues/1/comments -f body=x'))).toBe(false);
+    expect(refused(bash(`gh api repos/x/y/pulls/1/merge ${MERGE}`))).toBe(false);
+  }, 30000);
+  test('a sibling hook that cannot run, or runs out of time, refuses the call', async () => {
+    writeFileSync(join(sib.dir, '.claude/hooks/rules.mjs'), 'process.exit(1)');
+    const crashed = bash(`gh api repos/o/sib/pulls/7/merge ${MERGE}`, bySam);
+    expect(crashed.status).toBe(2);
+    expect(crashed.text).toContain(sib.dir);
+    // A refusal with no reason is still a refusal.
+    writeFileSync(join(sib.dir, '.claude/hooks/rules.mjs'), 'process.exit(2)');
+    expect(refused(bash(`gh api repos/o/sib/pulls/7/merge ${MERGE}`, bySam))).toBe(true);
+    writeFileSync(join(sib.dir, '.claude/hooks/rules.mjs'), 'setInterval(() => {}, 1000)');
+    expect(refused(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `gh api repos/o/sib/pulls/7/merge ${MERGE}` } }, bySam, repo, { KIT_RULES_TIMEOUT_MS: '500' }))).toBe(true);
+    const { handoffDeadline } = await import(join(repo, '.claude/hooks/rules.mjs'));
+    for (const value of [undefined, '999999', 'abc', '']) expect(handoffDeadline(1000, value)).toBe(21000);
+    expect(handoffDeadline(1000, '500')).toBe(1500);
+  }, 30000);
+  test('the judged list is an argument, never the environment, and every matching copy runs', () => {
+    const merge = `gh api repos/o/sib/pulls/7/merge ${MERGE}`;
+    expect(refused(at(repo, merge, none, { KIT_RULES_HANDOFF: '1', KIT_RULES_JUDGED: sib.dir }))).toBe(true);
+    expect(refused(at(repo, merge, none, {}, ['--judged', repo, sib.dir]))).toBe(false);
+    // Found, but not on the list: not run, so refused.
+    expect(refused(at(repo, merge, none, {}, ['--judged', repo]))).toBe(true);
+    // A second copy of o/sib whose hooks refuse everything: any refusal stands.
+    const copy = join(root, 'sib-old'); sh(root, 'git', 'clone', '-q', join(root, 'o', 'sib.git'), copy);
+    mkdirSync(join(copy, '.claude/hooks'), { recursive: true });
+    writeFileSync(join(copy, '.claude/hooks/rules.mjs'), 'process.stderr.write("old copy says no"); process.exit(2)');
+    const both = bash(merge, bySam);
+    expect(both.status).toBe(2);
+    expect(both.text).toContain('old copy says no');
+  }, 30000);
+  test('the launcher from the parent folder judges each repo once and still refuses a missing one', () => {
+    const launch = (cwd: string, projectDir: string, command: string, gh: Record<string, unknown>) => spawnSync('node', [join(HOOKS, 'launch.mjs')], {
+      cwd: root, encoding: 'utf8', input: JSON.stringify({ cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir, PATH: `${bin}:${process.env.PATH}`, FAKE_GH: JSON.stringify(Object.fromEntries(Object.entries(gh).map(([k, v]) => [k, JSON.stringify(v)]))) },
+    });
+    const once = launch(root, root, `gh api repos/o/sib/pulls/7/merge ${MERGE}`, none);
+    expect(once.status).toBe(2);
+    expect(once.stderr.split('Refused by the rule hooks').length - 1).toBe(1);
+    const missing = launch(root, root, `gh api repos/o/missing/pulls/1/merge ${MERGE}`, {});
+    expect([missing.status, missing.stderr]).toEqual([2, expect.stringContaining('o/missing')]);
+    // The repo the session started in is judged by its own settings: the launcher's runs do not hand off to it.
+    const a = commit('src/a.ts', 'a');
+    expect(launch(root, repo, `gh api repos/o/r/pulls/5/merge ${MERGE}`, pr('o/r', 5, a, [])).status).toBe(0);
+    // From inside one repo the launcher runs only that repo, which hands off.
+    expect(launch(repo, root, `gh api repos/o/sib/pulls/7/merge ${MERGE}`, none).status).toBe(2);
+    expect(launch(repo, root, `gh api repos/o/sib/pulls/7/merge ${MERGE}`, bySam).status).toBe(0);
+  }, 30000);
+  test('wrappers: env, sudo, nice, timeout and their options reach the checks', () => {
+    for (const command of ['env X=1 git push -f origin feature', 'X=1 env Y=2 git push origin main', 'env -u FOO git push --force',
+      'env -P /usr/bin git push -f origin x', 'env -L 0 git push -f origin x', "env -S 'X=1 git push -f origin x'",
+      "env -S 'gh pr merge 5 --squash'", 'env -C ../sib git push origin main', 'env -i gh pr merge 5 --squash',
+      'sudo -u root git push -f origin x', 'sudo -E -- git push -f origin x', 'nice -n 5 git push -f origin feature',
+      'timeout 60 git push -f origin x', 'timeout -s KILL 60 git push -f origin x', 'env --bogus git push origin feature',
+      'env GIT_AUTHOR_NAME=Bob git commit -m "x\n\nChecked: lint"', 'sudo -C 3 git push -f origin main', 'sudo -C 3 gh pr merge 7 --squash'])
+      expect([command, refused(bash(command))]).toEqual([command, true]);
+    expect(refused(bash('env GH_REPO=o/sib gh pr merge 7 --merge', none))).toBe(true);
+    expect(refused(bash('env GH_REPO=o/sib gh pr merge 7 --merge', bySam))).toBe(false);
+    expect(refused(bash('env X=1 git push origin feature'))).toBe(false);
+    expect(refused(bash('timeout 60 git push origin feature'))).toBe(false);
+    // command -v runs nothing, and an unknown option of command or time is not refused.
+    for (const command of ['command -v git', 'command -v gh >/dev/null && echo ok', 'command -V gh', 'time -v git status', 'constructor gh pr merge 5 --merge'])
+      expect([command, refused(bash(command))]).toEqual([command, false]);
+  }, 30000);
 });

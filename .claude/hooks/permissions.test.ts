@@ -27,8 +27,6 @@ const ASK = [
   'Bash(gh repo edit *--default-branch*)',
   'Bash(gh repo edit *--visibility*)',
   'Bash(gh pr merge *--admin*)',
-  'Bash(gh api *pulls/*/merge*)',
-  'Bash(gh api *auto_merge*)',
   'Bash(gh api *--input*)',
   'Bash(gh api *visibility*)',
   'Bash(gh api *private*)',
@@ -54,11 +52,16 @@ describe('allow rules', () => {
     expect(permissions.deny ?? []).toEqual([]);
   });
 
-  test('what moves the review gate, deletes, publishes or reaches another repo\'s merge still asks', () => {
+  test('what moves the review gate, deletes or publishes still asks', () => {
     for (const rule of [
       'default_branch', 'rulesets', 'protection', '--default-branch', '--visibility', '--admin', 'DELETE', 'delete', 'Delete',
-      'pulls/*/merge', 'auto_merge', '--input', 'visibility', 'private', '/transfer', 'releases', 'tags', 'force', '..',
+      '--input', 'visibility', 'private', '/transfer', 'releases', 'tags', 'force', '..',
     ])
       expect(permissions.ask?.some((r: string) => r.includes(`*${rule}*`))).toBe(true);
+  });
+
+  test('a merge route through gh api does not ask: the hooks gate it, a sibling repo\'s by that repo\'s own hooks', () => {
+    // Spec docs/superpowers/specs/2026-12-01-sibling-repo-hooks-design.md, plan unit 6.
+    expect(permissions.ask?.filter((r: string) => r.startsWith('Bash(gh api') && r.includes('merge'))).toEqual([]);
   });
 });
