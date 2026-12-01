@@ -58,9 +58,12 @@ function runRepoHooks(input, data) {
   const deadline = Date.now() + (Number(process.env.KIT_RULES_TIMEOUT_MS) || 25000);
   let code = 0;
   const failed = [];
+  // From above, every repo here is judged by its own run (and the one the session started in by its own settings), so
+  // each run is told so and hands off to none of them; from inside one repo, that repo hands off.
+  const judged = inside ? [] : ['--judged', ...repos, ...(started && hasHooks(started) ? [started] : [])];
   for (const dir of repos) {
     if (dir === started) continue; // the repo's own settings run its hooks
-    const r = spawnSync(process.execPath, [join(dir, '.claude/hooks/rules.mjs')], { input, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL' });
+    const r = spawnSync(process.execPath, [join(dir, '.claude/hooks/rules.mjs'), ...judged], { input, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL' });
     process.stdout.write(r.stdout ?? '');
     process.stderr.write(r.stderr ?? '');
     if (r.status === 2) code = 2;
