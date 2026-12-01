@@ -4,6 +4,5 @@ The work list, in roadmap order. The coordinator reads it on every wake and star
 
 | Item | Lane | Waits on | Status |
 |---|---|---|---|
-| [FIRST ITEM] | [LANE] | nothing | waiting |
-
-Kinds of first item a project often starts with: [OPEN FLAKES DOWN TO THE CAP], [APPROVED PICTURES FOR EVERY SCREEN], [ONE LIST OF SCREENS THAT EVERY WHOLE-SITE CHECK READS], [UPTIME CHECK AND ONE-COMMAND ROLLBACK].
+| Kit v8 setup: rules, hooks, CI gate, private previews behind Cloudflare Access | 2 | nothing | building |
+| Remove the old gate Worker `automata-editors-gate` and its repo webhook | 3 | new CI green on `main` | waiting |

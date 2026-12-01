@@ -43,7 +43,7 @@ The owner hears only what they need; updates never wait for an answer, and silen
 
 ## Rules that never bend
 
-- **Identity.** Every commit is authored by McThayDT. No Claude co-author, "Claude-Session" trailer or "Generated with Claude Code" line anywhere. Pull requests end with "Requested by **McThayDT**": check the body's last line after every create or edit. Never force-push. Merge with a merge commit, never a squash.
+- **Identity.** Every commit is authored by McThayDT <107786093+mcthaydt@users.noreply.github.com>. No Claude co-author, "Claude-Session" trailer or "Generated with Claude Code" line anywhere. Pull requests end with "Requested by **McThayDT**": check the body's last line after every create or edit. Never force-push. Merge with a merge commit, never a squash.
 - **Hooks.** Every session follows the hooks. A hook's refusal is the rule speaking: never route around it with another tool, another route or another session. A refusal that looks wrong is reported, not worked around.
 - **The drunk-grandma test.** All copy and UX must be something a drunk grandma could understand and use: plain words, one main action per screen, big obvious buttons, no jargon, and nothing that needs explaining.
 - **CLI first.** If something can be done with a CLI (gh, bun, wrangler and so on), do it with the CLI, and give the owner CLI commands rather than click-through steps.
