@@ -52,8 +52,8 @@ it, the Actions secret and variable only it used, and the CI GitHub App made for
 | 6 | Read id and slug from `ci-app.json`, confirm its only installation is Editors, delete that App, then remove `ci-app.json`, `ci-app.pem`, `gate-webhook-secret` | 4 | Mac, owner's browser click if the API refuses | criterion 4 |
 | 7 | Review, then merge on green | 1 to 6 | this pull request | criteria 6 and 7 |
 
-The webhook goes before the Worker, so GitHub never posts to a deleted URL. Each Mac step reads back its result. The old ledger's month total is not kept: no `ae-ci-*` pod has run since
-the old workflows were cleared on 2026-11-29.
+The webhook goes before the Worker, so GitHub never posts to a deleted URL. Each Mac step reads back its result.
+The old ledger's month total is not kept: no `ae-ci-*` pod has run since the old workflows were cleared on 2026-11-29.
 Nothing here can be undone, so it runs only on the owner's typed yes in the thread.
 
 ## Execution log
