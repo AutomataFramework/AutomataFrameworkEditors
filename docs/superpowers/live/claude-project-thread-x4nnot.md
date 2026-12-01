@@ -1,4 +1,0 @@
-- Task: remove the old gate Worker, its webhook and keys (lane 3)
-- Last commit: fca06a9, 2026-12-01 17:34 UTC
-- Next: owner deletes the old App; Mac removes 3 files; open PR when Editors is under 3 open PRs
-- Open decisions: RUNPOD_API_KEY and old App automata-editors-ci (reported, not in plan)

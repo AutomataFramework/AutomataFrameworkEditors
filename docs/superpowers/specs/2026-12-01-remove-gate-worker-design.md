@@ -70,6 +70,7 @@ Nothing here can be undone, so it runs only on the owner's typed yes in the thre
 - Step 5: `GATE_WEBHOOK_SECRET` and `GATE_WORKER_URL` deleted;
   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` remain.
 - Step 6: App 5947327 `automataframework-editors-ci` has one installation (186368497), on Editors only; Examples' App
-  (5948143) untouched. Waiting on the owner's delete click, then the three files.
+  (5948143) untouched. 17:35 UTC the owner deleted it; `api.github.com/apps/automataframework-editors-ci` returns 404.
+  Then exactly `ci-app.json`, `ci-app.pem` and `gate-webhook-secret` were removed from `~/.config/automata`.
 - Not in the plan, reported to the owner: Editors secret `RUNPOD_API_KEY` (unused by `ci.yml`) and an older org App
   `automata-editors-ci` (5912105).
