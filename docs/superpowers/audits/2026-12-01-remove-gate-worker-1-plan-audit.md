@@ -1,6 +1,6 @@
 - Task: plan audit of `docs/superpowers/specs/2026-12-01-remove-gate-worker-design.md` (lane 3)
-- Last commit examined: 1505055 (branch `claude/project-thread-x4nnot`), 2026-12-01 17:27 UTC
-- Next: the builder fixes the two Important findings; the same auditor rechecks only that diff
+- Last commit examined: 4cf5797 (branch `claude/project-thread-x4nnot`), 2026-12-01 17:30 UTC
+- Next: none; the review of the pull request is a separate job
 - Open decisions: none for the auditor
 
 # Plan audit: remove the old gate Worker, cycle 1
@@ -69,3 +69,16 @@ Examples and RukenApp indexed and Editors not, so the spec's text search is the 
   if the owner wants the old spend kept in `history.md`.
 - Step 4 runs `wrangler delete` from the Mac; wrangler asks to confirm, so the Remote Control session must answer it
   (or pass `--force` only after step 3's read-back).
+
+## Recheck of the fix
+
+**4cf5797 PASS**
+
+Read only the diff `1505055..4cf5797` (spec and live-state file).
+
+- Finding 1 fixed: criterion 5 and step 2 now cover `ae-ci-*` and `ax-ci-*` with one `GET /v1/pods`, and say why.
+- Finding 2 fixed: criterion 4 and step 6 name the App by the id and slug in `ci-app.json` ("AutomataFramework Editors
+  CI"), confirm Editors is its only installation, exclude Examples' App, and remove exactly the three files.
+- Both nits taken: criterion 1 checks the Durable Object namespace; step 4 answers wrangler's prompt, `--force` only
+  after step 3's read-back. The spec now says the ledger total is not kept.
+- New nit: the reflowed line after the table runs past 120 columns. Fix it when the spec is next touched.
