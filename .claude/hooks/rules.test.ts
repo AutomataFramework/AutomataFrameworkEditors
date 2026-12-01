@@ -257,6 +257,15 @@ describe('ready and merge', () => {
     expect(refused(bash(`gh api graphql --input - 3<<'EOF'\n${READ}\nEOF`, pass))).toBe(true);
     expect(refused(bash(`gh api graphql --input - <<< '${READ}'`, pass))).toBe(true);
     expect(refused(bash(`gh api graphql --input - <<'EOF'\n${READ}\nEOF`, pass))).toBe(false);
+    // Implementation audit 2: {owner}, {repo}, :owner and :repo are filled as gh fills them, then must name this repo.
+    expect(refused(bash('gh api -X PUT repos/:owner/:repo/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=merge', none))).toBe(true);
+    expect(refused(bash('gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=merge', pass))).toBe(false);
+    expect(refused(bash('cd / && gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('GH_REPO=o/r gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('GH_REPO=o/other gh api -X PUT repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
+    expect(refused(bash('gh api -X PUT repos/{owner}/other/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
+    expect(refused(bash("gh api -X PUT 'repos/o/r/pulls/5/merge?merge_method=squash' -f merge_method=merge", pass))).toBe(true);
     // Turning auto-merge off is not a merge.
     expect(refused(bash('gh api -X DELETE repos/o/r/pulls/5/ccr/auto_merge', none))).toBe(false);
     // Plain reads and quoted variables stay fine.

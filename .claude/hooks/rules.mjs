@@ -329,7 +329,7 @@ function bashChecks(ctx, command, refuse) {
     const inRepo = git(cwd, 'rev-parse', '--show-toplevel') === ctx.root;
     const here = { ...ctx, cwd: inRepo ? cwd : ctx.root };
     // gh api names its repository in the endpoint, not in -R or the folder, so it is judged from any folder.
-    if (w[1] === 'api') { apiChecks(here, cwd, inRepo, args, d.slice(2), heredoc && !heredocDynamic && !stdinOther ? heredoc : null, refuse); continue; }
+    if (w[1] === 'api') { apiChecks(here, cwd, inRepo, env.GH_REPO, args, d.slice(2), heredoc && !heredocDynamic && !stdinOther ? heredoc : null, refuse); continue; }
     if (!repo && !inRepo) continue;
     if (w[1] === 'pr') {
       const sub = args.shift(); const pr = args.find((a) => PR_REF.test(a));
@@ -366,7 +366,7 @@ export function apiPath(endpoint) {
   return p.replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '').replace(/^api\/v3\//, '');
 }
 
-function apiChecks(ctx, cwd, inRepo, args, dynamic, stdin, refuse) {
+function apiChecks(ctx, cwd, inRepo, ghRepo, args, dynamic, stdin, refuse) {
   let endpoint = null; let endpointDyn = false; let method = null; let methodDyn = false;
   let unreadable = dynamic.includes('split');
   const fields = []; const inputs = [];
@@ -408,22 +408,28 @@ function apiChecks(ctx, cwd, inRepo, args, dynamic, stdin, refuse) {
   // A route that names a pull request merge or mark-ready in a shape the gate does not know is refused, not guessed.
   if (!gated && /(^|\/)pulls\//.test(path) && /merge|ready_for_review/.test(path))
     return refuse('prFlow', `The hooks do not know the route ${path}, ${UNSEEN}`);
-  // Another repository's hooks judge its own pull requests; {owner}/{repo} is the repository of the folder.
-  const [, owner, name, number, action] = gated ?? [];
-  const slug = gated && !(owner === '{owner}' || name === '{repo}') ? `${owner}/${name}` : undefined;
-  if (slug ? !(git(ctx.root, 'remote', 'get-url', 'origin') ?? '').toLowerCase().includes(slug.toLowerCase()) : !inRepo) return;
   if (!gated) {
+    if (!inRepo) return; // another repository's hooks judge its own branches
+
     if (/(^|\/)(pulls|merges|git\/refs)(\/|$)/.test(path)) refuse('bypassFlags', AROUND);
     return;
   }
+  // gh fills {owner}/{repo} and :owner/:repo from GH_REPO, else the folder's repository. Another repository's hooks
+  // judge its own pull requests; a placeholder that cannot be filled is refused.
+  const [, owner, name, number, action] = gated;
+  const here = (ghRepo ? slugOf(cwd, ghRepo) : slugOf(cwd))?.split('/') ?? [];
+  const fill = (part, key) => (part === `{${key}}` || part === `:${key}` ? here[key === 'owner' ? 0 : 1] : part);
+  const slug = [fill(owner, 'owner'), fill(name, 'repo')];
+  if (slug.includes(undefined)) return refuse('prFlow', `The hooks cannot tell which repository ${path} names, ${UNSEEN}`);
+  if (slug.join('/').toLowerCase() !== slugOf(ctx.root)?.toLowerCase()) return;
   if (action === 'ccr/auto_merge' && method === 'DELETE') return; // turning auto-merge off, like gh pr merge --disable-auto
   const merging = action !== 'ccr/ready_for_review';
   if (merging) {
     const way = fields.filter((f) => f.key === 'merge_method').at(-1);
     // With --input, gh sends the fields as the query string and the body carries the real merge method.
-    if (inputs.length || !way || way.dyn || way.value !== 'merge') refuse('mergeMethod', 'Merge with a merge commit: give -f merge_method=merge and no --input.');
+    if (inputs.length || endpoint.includes('?') || !way || way.dyn || way.value !== 'merge') refuse('mergeMethod', 'Merge with a merge commit: give -f merge_method=merge, with no --input and no ? in the route.');
   }
-  gateChecks(ctx, number, slug, merging, refuse);
+  gateChecks(ctx, number, slug.join('/'), merging, refuse);
 }
 
 function mcpChecks(ctx, tool, input, refuse) {
