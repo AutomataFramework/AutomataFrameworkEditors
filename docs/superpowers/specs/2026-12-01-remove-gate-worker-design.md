@@ -73,4 +73,11 @@ Nothing here can be undone, so it runs only on the owner's typed yes in the thre
   (5948143) untouched. 17:35 UTC the owner deleted it; `api.github.com/apps/automataframework-editors-ci` returns 404.
   Then exactly `ci-app.json`, `ci-app.pem` and `gate-webhook-secret` were removed from `~/.config/automata`.
 - Not in the plan, reported to the owner: Editors secret `RUNPOD_API_KEY` (unused by `ci.yml`) and an older org App
-  `automata-editors-ci` (5912105).
+  `automata-editors-ci` (5912105). 17:36 UTC the owner typed "remove those too":
+  - `RUNPOD_API_KEY`: no file under `.github` names it; deleted on the owner's typed "delete the RunPod key" (17:38 UTC).
+    Editors secrets now `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, `CLOUDFLARE_API_TOKEN`, `GRAPHIFY_TOKEN`;
+    Examples' own `RUNPOD_API_KEY` untouched.
+  - `automata-editors-ci`: one org installation (185625423, selected repos), made by the 2026-11-24 runner setup whose
+    Worker `automata-editors-runners` no longer exists. The owner checked the installation and deleted the App (17:38
+    UTC); `api.github.com/apps/automata-editors-ci` returns 404. Its two files, `editors-runners-webhook-secret` and
+    `editors-setup.log`, were removed; `~/.config/automata` is now empty.
