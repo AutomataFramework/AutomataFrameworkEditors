@@ -26,13 +26,17 @@ it, the Actions secret and variable only it used, and the CI GitHub App made for
 
 ## Acceptance criteria
 
-1. `GET /accounts/<id>/workers/scripts` no longer lists `automata-editors-gate`.
+1. `GET /accounts/<id>/workers/scripts` no longer lists `automata-editors-gate`, and
+   `GET /accounts/<id>/workers/durable_objects/namespaces` no longer lists `automata-editors-gate_GateLedger`.
 2. `gh api repos/AutomataFramework/AutomataFrameworkEditors/hooks` lists no hook pointing at the old Worker.
 3. `gh secret list` has no `GATE_WEBHOOK_SECRET`; `gh variable list` has no `GATE_WORKER_URL`; `CLOUDFLARE_API_TOKEN`
    and `CLOUDFLARE_ACCOUNT_ID` are still there.
-4. The old CI GitHub App made by the old `setup.sh` is deleted, if no other repo installs it; its key file under
-   `~/.config/automata` on the Mac is removed with it.
-5. No `ae-ci-*` RunPod pod is running before the Worker goes (its cron is what cleaned them).
+4. The GitHub App whose id and slug are in `~/.config/automata/ci-app.json` (name "AutomataFramework Editors CI") is
+   deleted, after confirming it is installed on Editors only; it is that App only, never Examples' CI App
+   (`EXAMPLES_CI_APP_ID`). Then exactly `ci-app.json`, `ci-app.pem` and `gate-webhook-secret` are removed from
+   `~/.config/automata`, and no other file there.
+5. No `ae-ci-*` or `ax-ci-*` RunPod pod is running before the Worker goes (its cron cleaned both; Examples has no
+   other sweeper until its GPU rebuild item lands).
 6. `.claude/skills/this-repo/SKILL.md` lists only the keys that remain.
 7. CI on `main` stays green after the merge.
 
@@ -41,14 +45,15 @@ it, the Actions secret and variable only it used, and the CI GitHub App made for
 | # | Unit | Waits on | Where | Check |
 |---|---|---|---|---|
 | 1 | This spec and the `this-repo` keys line | nothing | this pull request | plan audit, then review |
-| 2 | List `ae-ci-*` pods; stop and report if any are running | the owner's typed yes | Mac (RunPod key is there) | criterion 5 |
+| 2 | One `GET /v1/pods`: list `ae-ci-*` and `ax-ci-*` pods; stop and report if any are running | the owner's typed yes | Mac (RunPod key is there) | criterion 5 |
 | 3 | Delete the repo webhook whose URL is the Worker's | 2 | Mac, `gh api -X DELETE repos/.../hooks/<id>` | criterion 2 |
-| 4 | `npx wrangler@4.168.0 delete --name automata-editors-gate` | 3 | Mac, or cloud if the connected token can | criterion 1 |
+| 4 | `npx wrangler@4.168.0 delete --name automata-editors-gate`, answering its confirm prompt (`--force` only after step 3's read-back) | 3 | Mac, or cloud if the connected token can | criterion 1 |
 | 5 | `gh secret delete GATE_WEBHOOK_SECRET`, `gh variable delete GATE_WORKER_URL` | 3 | Mac (cloud cannot write Actions keys) | criterion 3 |
-| 6 | Delete the old CI GitHub App and its key file | 4 | Mac, owner's browser click if the API refuses | criterion 4 |
+| 6 | Read id and slug from `ci-app.json`, confirm its only installation is Editors, delete that App, then remove `ci-app.json`, `ci-app.pem`, `gate-webhook-secret` | 4 | Mac, owner's browser click if the API refuses | criterion 4 |
 | 7 | Review, then merge on green | 1 to 6 | this pull request | criteria 6 and 7 |
 
-The webhook goes before the Worker, so GitHub never posts to a deleted URL. Each Mac step reads back its result.
+The webhook goes before the Worker, so GitHub never posts to a deleted URL. Each Mac step reads back its result. The old ledger's month total is not kept: no `ae-ci-*` pod has run since
+the old workflows were cleared on 2026-11-29.
 Nothing here can be undone, so it runs only on the owner's typed yes in the thread.
 
 ## Execution log
