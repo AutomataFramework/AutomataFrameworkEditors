@@ -5,4 +5,4 @@ The work list, in roadmap order. The coordinator reads it on every wake and star
 | Item | Lane | Waits on | Status |
 |---|---|---|---|
 | Kit v8 setup: rules, hooks, CI gate, private previews behind Cloudflare Access | 2 | nothing | merged |
-| Remove the old gate Worker `automata-editors-gate` and its repo webhook | 3 | nothing (merge queue works since #11) | in review (#14) |
+| Remove the old gate Worker `automata-editors-gate` and its repo webhook | 3 | nothing (merge queue works since #11) | merged (#14) |
