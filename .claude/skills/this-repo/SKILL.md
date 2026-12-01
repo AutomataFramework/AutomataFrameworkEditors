@@ -36,7 +36,7 @@ Actions secrets: `CLOUDFLARE_API_TOKEN`, `GATE_WEBHOOK_SECRET` (old gate, goes w
 
 ## Graphify
 
-To be indexed in Graphify (owner, 2026-12-01); until the setup check finds it, it is reported missing.
+Not indexed in Graphify: the last free Graphify slot went to Examples (owner, 2026-12-01). Sized runs fall back to running everything on a code change.
 
 ## Sized runs
 
