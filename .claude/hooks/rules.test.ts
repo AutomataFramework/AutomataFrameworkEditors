@@ -221,6 +221,48 @@ describe('ready and merge', () => {
     expect(refused(bash('gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review', pass))).toBe(false);
     expect(refused(bash('U=repos/o/r/pulls/5/merge; gh api -X PUT "$U" -f merge_method=merge', pass))).toBe(true);
   });
+  test('gh api: other spellings of the same route, stray variables, other folders and stdin meet the same checks', () => {
+    const rules = JSON.parse(readFileSync(`${HOOKS}/rules.json`, 'utf8'));
+    write('.claude/hooks/rules.json', JSON.stringify({ ...rules, prFlow: { ...rules.prFlow, reviewers: ['ann'] } }));
+    const a = commit('src/a.ts', 'a');
+    const pass = view(a, [`${a.slice(0, 7)} PASS`]); const none = view(a, []);
+    const MERGE = 'mutation { mergePullRequest(input:{pullRequestId:"X"}) { clientMutationId } }';
+    // Implementation audit 1, finding 1: a query string, a full URL, doubled slashes and %xx are the same route.
+    for (const e of ["'repos/o/r/pulls/5/merge?x=1'", 'https://api.github.com/repos/o/r/pulls/5/merge', 'repos/o/r//pulls/5/merge', '/repos/o/r/pulls/5/%6derge', "'repos/o/r/pulls/5/ccr/auto_merge?x'"]) {
+      expect(refused(bash(`gh api -X PUT ${e} -f merge_method=merge`, none))).toBe(true);
+      expect(refused(bash(`gh api -X PUT ${e} -f merge_method=squash`, pass))).toBe(true);
+    }
+    expect(refused(bash("gh api -X POST 'repos/o/r/pulls/5/ccr/ready_for_review?x'", none))).toBe(true);
+    for (const e of ["'graphql?x=1'", 'graphql/', "'https://api.github.com/graphql?x'"])
+      expect(refused(bash(`gh api ${e} -f query='${MERGE}'`, pass))).toBe(true);
+    // Finding 2: a variable that the shell splits into words can hold the method and fields.
+    expect(refused(bash('gh api repos/o/r/pulls/5/merge $ARGS', pass))).toBe(true);
+    expect(refused(bash('gh api repos/o/r/pulls/5/merge $(cat args.txt)', pass))).toBe(true);
+    expect(refused(bash('gh api $URL', pass))).toBe(true);
+    expect(refused(bash('gh api "$E" $ARGS', pass))).toBe(true);
+    expect(refused(bash(`gh api graphql -f{query,x}='${MERGE}'`, pass))).toBe(true);
+    // Finding 3: gh api names its repository in the endpoint, so the folder it runs from does not matter.
+    expect(refused(bash('cd / && gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=squash', pass))).toBe(true);
+    expect(refused(bash('cd / && gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=merge', none))).toBe(true);
+    expect(refused(bash(`cd / && gh api graphql -f query='${MERGE}'`, pass))).toBe(true);
+    expect(refused(bash('cd / && gh api -X PUT "$U" -f merge_method=merge', pass))).toBe(true);
+    expect(refused(bash('cd / && gh api -X PUT repos/other/repo/pulls/5/merge -f merge_method=squash', pass))).toBe(false);
+    // Finding 4: with --input the fields go to the query string and the body carries the method.
+    write('squash.json', '{"merge_method":"squash"}');
+    expect(refused(bash('gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=merge --input squash.json', pass))).toBe(true);
+    // Finding 5: a later < file, a here-string or a heredoc on another descriptor is not the heredoc's stdin.
+    write('merge.json', JSON.stringify({ query: MERGE }));
+    const READ = JSON.stringify({ query: 'query { viewer { login } }' });
+    expect(refused(bash(`gh api graphql --input - <<'EOF' < merge.json\n${READ}\nEOF`, pass))).toBe(true);
+    expect(refused(bash(`gh api graphql --input - 3<<'EOF'\n${READ}\nEOF`, pass))).toBe(true);
+    expect(refused(bash(`gh api graphql --input - <<< '${READ}'`, pass))).toBe(true);
+    expect(refused(bash(`gh api graphql --input - <<'EOF'\n${READ}\nEOF`, pass))).toBe(false);
+    // Turning auto-merge off is not a merge.
+    expect(refused(bash('gh api -X DELETE repos/o/r/pulls/5/ccr/auto_merge', none))).toBe(false);
+    // Plain reads and quoted variables stay fine.
+    expect(refused(bash('gh api "$URL"', none))).toBe(false);
+    expect(refused(bash('gh api repos/o/r/pulls/5', none))).toBe(false);
+  });
   test('prFlow: a PASS carries through notes-only commits and clean merges of main, not code', () => {
     const a = commit('src/a.ts', 'a');
     const notes = commit('docs/superpowers/progress.md', 'p');

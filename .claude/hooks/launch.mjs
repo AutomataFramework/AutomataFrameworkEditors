@@ -60,7 +60,7 @@ function runRepoHooks(input, data) {
   const failed = [];
   for (const dir of repos) {
     if (dir === started) continue; // the repo's own settings run its hooks
-    const r = spawnSync(process.execPath, [join(dir, '.claude/hooks/rules.mjs')], { input, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, timeout: Math.max(1, deadline - Date.now()) });
+    const r = spawnSync(process.execPath, [join(dir, '.claude/hooks/rules.mjs')], { input, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL' });
     process.stdout.write(r.stdout ?? '');
     process.stderr.write(r.stderr ?? '');
     if (r.status === 2) code = 2;

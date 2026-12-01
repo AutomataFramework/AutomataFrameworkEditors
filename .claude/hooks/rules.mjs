@@ -27,16 +27,26 @@ export function globToRegExp(glob) {
 }
 export const matchesAny = (file, globs = []) => globs.some((g) => globToRegExp(g).test(file));
 
-// Splits a shell command into simple commands, each { words, heredoc, dynamic, heredocDynamic }. It understands quotes,
-// separators, redirections, heredocs and the "$(cat <<'EOF' ... EOF)" message form. It is not a full shell, so it
-// marks what the shell would expand instead: dynamic[i] is true when words[i] holds a $ or a backtick outside single
-// quotes, and heredocDynamic when an unquoted heredoc does.
+// Splits a shell command into simple commands, each { words, heredoc, dynamic, heredocDynamic, stdinOther }. It
+// understands quotes, separators, redirections, heredocs and the "$(cat <<'EOF' ... EOF)" message form. It is not a
+// full shell, so it marks what the shell would expand instead: dynamic[i] is 'split' when words[i] holds a $, a
+// backtick or a brace list outside quotes (the shell may make several words of it), true when it holds a $ or a
+// backtick inside double quotes, else false. heredocDynamic is true when an unquoted heredoc holds a $ or a backtick,
+// and stdinOther when stdin may come from somewhere other than the heredoc (a < redirect, a here-string, a heredoc on
+// another descriptor).
 const EXPANDS = /[$`]/;
 export function parseShell(src) {
   const cmds = []; const waiting = [];
-  const blank = () => ({ words: [], heredoc: '', dynamic: [], heredocDynamic: false });
-  let cur = blank(); let word = null; let drop = false; let dyn = false;
-  const endWord = () => { if (word !== null) { if (!drop) { cur.words.push(word); cur.dynamic.push(dyn); } drop = false; } word = null; dyn = false; };
+  const blank = () => ({ words: [], heredoc: '', dynamic: [], heredocDynamic: false, stdinOther: false });
+  let cur = blank(); let word = null; let drop = false; let dyn = false; let bare = '';
+  const endWord = () => {
+    if (word !== null) {
+      if (EXPANDS.test(bare) || /\{[^}]*(,|\.\.)[^}]*\}/.test(bare)) dyn = 'split';
+      if (!drop) { cur.words.push(word); cur.dynamic.push(dyn); }
+      drop = false;
+    }
+    word = null; dyn = false; bare = '';
+  };
   const endCmd = () => { endWord(); drop = false; if (cur.words.length) cmds.push(cur); cur = blank(); };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -56,9 +66,16 @@ export function parseShell(src) {
     if (c === '#' && word === null) { while (i + 1 < src.length && src[i + 1] !== '\n') i++; continue; }
     if (c === '<' && src[i + 1] === '<') {
       const m = /^<<-?\s*(['"]?)(\w+)\1/.exec(src.slice(i));
-      if (m) { endWord(); waiting.push({ cmd: cur, delim: m[2], quoted: !!m[1] }); i += m[0].length - 1; continue; }
+      if (m) {
+        if (word !== null && /^\d+$/.test(word)) { if (word !== '0') cur.stdinOther = true; word = null; }
+        endWord(); waiting.push({ cmd: cur, delim: m[2], quoted: !!m[1] }); i += m[0].length - 1; continue;
+      }
     }
-    if (c === '>' || c === '<') { if (word !== null && /^\d+$/.test(word)) word = null; endWord(); while ('>&'.includes(src[i + 1] ?? 'x')) i++; drop = true; continue; }
+    if (c === '>' || c === '<') {
+      const fd = word !== null && /^\d+$/.test(word) ? word : null;
+      if (c === '<' && (fd ?? '0') === '0') cur.stdinOther = true;
+      if (fd !== null) word = null;
+      endWord(); while ('>&'.includes(src[i + 1] ?? 'x')) i++; drop = true; continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
     if (';&|()\n'.includes(c)) {
       endCmd();
@@ -75,7 +92,7 @@ export function parseShell(src) {
       continue;
     }
     if (EXPANDS.test(c)) dyn = true;
-    word = (word ?? '') + c;
+    bare += c; word = (word ?? '') + c;
   }
   endCmd();
   return cmds;
@@ -290,7 +307,7 @@ function gateChecks(ctx, pr, repo, merging, refuse) {
 
 function bashChecks(ctx, command, refuse) {
   let cwd = ctx.cwd;
-  for (const { words, heredoc, dynamic, heredocDynamic } of parseShell(command)) {
+  for (const { words, heredoc, dynamic, heredocDynamic, stdinOther } of parseShell(command)) {
     const env = {}; const w = [...words]; const d = [...dynamic];
     const shift = () => { d.shift(); return w.shift(); };
     while (w.length && /^\w+=/.test(w[0])) { const [k, ...v] = shift().split('='); env[k] = v.join('='); }
@@ -309,8 +326,11 @@ function bashChecks(ctx, command, refuse) {
     }
     if (w[0] !== 'gh') continue;
     const args = w.slice(2); const repo = values(args, '-R', '--repo').at(-1);
-    if (!repo && git(cwd, 'rev-parse', '--show-toplevel') !== ctx.root) continue;
-    const here = { ...ctx, cwd: git(cwd, 'rev-parse', '--show-toplevel') === ctx.root ? cwd : ctx.root };
+    const inRepo = git(cwd, 'rev-parse', '--show-toplevel') === ctx.root;
+    const here = { ...ctx, cwd: inRepo ? cwd : ctx.root };
+    // gh api names its repository in the endpoint, not in -R or the folder, so it is judged from any folder.
+    if (w[1] === 'api') { apiChecks(here, cwd, inRepo, args, d.slice(2), heredoc && !heredocDynamic && !stdinOther ? heredoc : null, refuse); continue; }
+    if (!repo && !inRepo) continue;
     if (w[1] === 'pr') {
       const sub = args.shift(); const pr = args.find((a) => PR_REF.test(a));
       const file = values(args, '-F', '--body-file').at(-1);
@@ -325,66 +345,83 @@ function bashChecks(ctx, command, refuse) {
         gateChecks(here, pr, repo, true, refuse);
       }
     }
-    if (w[1] === 'api') apiChecks(here, cwd, args, d.slice(2), heredoc, heredocDynamic, refuse);
   }
 }
 
-// gh api around gh pr and git push. Fail closed: a query, a field key or an endpoint the hooks cannot read (a shell
-// variable, a command, stdin that is not a heredoc, a missing file) is refused, never let through. Merges and
-// mark-ready meet the same enforced checks as gh pr, since bypassFlags may only observe.
+// gh api around gh pr and git push. Fail closed: only a call the hooks can read plainly goes on. A query, a field key,
+// an endpoint or a word they cannot read (a shell variable, a command, stdin that is not the heredoc, a missing file)
+// is refused. Merges and mark-ready meet the same enforced checks as gh pr, since bypassFlags may only observe.
 const API_VALUE_FLAGS = /^(-X|--method|-f|-F|--field|--raw-field|-H|--header|--input|-q|--jq|-t|--template|--cache|-p|--preview|--hostname)$/;
 const GATED_MUTATIONS = /\b(mergePullRequest|enablePullRequestAutoMerge|markPullRequestReadyForReview)\b/;
 const PR_MUTATIONS = /\b(createPullRequest|updatePullRequest|createRef|updateRef|deleteRef)\b/;
-const GATED_REST = /^(?:\/?repos\/)?([^/]+)\/([^/]+)\/pulls\/(\d+)\/(merge|ccr\/auto_merge|ccr\/ready_for_review)\/?$/;
+const GATED_REST = /^(?:repos\/)?([^/]+)\/([^/]+)\/pulls\/(\d+)\/(merge|ccr\/auto_merge|ccr\/ready_for_review)$/;
 const AROUND = 'Use gh pr and git push for pull requests, merges and branches, so the hooks can check them.';
-const UNSEEN = 'so they cannot check the review a merge needs. Write it out in the command, or use gh pr merge --merge.';
+const UNSEEN = 'so they cannot check the review a merge needs. Write it out in the command (a variable in double quotes), or use gh pr merge --merge.';
 
-function apiChecks(ctx, cwd, args, dynamic, heredoc, heredocDynamic, refuse) {
-  let endpoint = null; let endpointDyn = false; let method = null; let methodDyn = false; let stray = false;
+// The route GitHub serves for an endpoint: no scheme or host, query or fragment, %xx decoded, single slashes, no
+// leading api/v3. Null when it cannot be decoded.
+export function apiPath(endpoint) {
+  let p = endpoint.replace(/^https?:\/\/[^/]*/i, '').replace(/[?#][\s\S]*$/, '');
+  try { p = decodeURIComponent(p); } catch { return null; }
+  return p.replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '').replace(/^api\/v3\//, '');
+}
+
+function apiChecks(ctx, cwd, inRepo, args, dynamic, stdin, refuse) {
+  let endpoint = null; let endpointDyn = false; let method = null; let methodDyn = false;
+  let unreadable = dynamic.includes('split');
   const fields = []; const inputs = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]; let flag = a; let value; const long = /^(--[\w-]+)=([\s\S]*)$/.exec(a); const short = /^(-[fFXHqtp])([\s\S]+)$/.exec(a);
     if (long && API_VALUE_FLAGS.test(long[1])) [, flag, value] = long;
     else if (short) [, flag, value] = short;
     else if (API_VALUE_FLAGS.test(a)) value = args[++i] ?? '';
-    else if (a.startsWith('-')) { stray ||= dynamic[i]; continue; }
-    else if (endpoint === null) { endpoint = a; endpointDyn = dynamic[i]; continue; }
-    else { stray ||= dynamic[i]; continue; }
+    else if (a.startsWith('-')) { unreadable ||= !!dynamic[i]; continue; }
+    else if (endpoint === null) { endpoint = a; endpointDyn = !!dynamic[i]; continue; }
+    else { unreadable ||= !!dynamic[i]; continue; }
     const dyn = !!dynamic[i];
     if (/^(-f|-F|--field|--raw-field)$/.test(flag)) {
       const [key, ...rest] = value.split('=');
+      // A key is a plain name, maybe with [] parts; anything else may be a shell trick the hooks do not follow.
+      if (!/^[\w-]+(\[[\w-]*\])*$/.test(key)) unreadable = true;
       fields.push({ key, value: rest.join('='), raw: flag === '-f' || flag === '--raw-field', dyn });
     }
-    if (flag === '-X' || flag === '--method') { method = value; methodDyn = dyn; }
+    if (flag === '-X' || flag === '--method') { method = value.toUpperCase(); methodDyn = dyn; }
     if (flag === '--input') inputs.push({ value, dyn });
   }
-  const writes = methodDyn || (method ? method.toUpperCase() !== 'GET' : fields.length + inputs.length > 0);
-  // Stdin is readable only as a heredoc on this same command; a pipe or a redirect leaves it unseen.
-  const read = (path, dyn) => (dyn ? null : path === '-' ? (heredoc && !heredocDynamic ? heredoc : null) : readText(resolve(cwd, path)));
-  if (endpoint === 'graphql' || (endpoint ?? '').endsWith('/graphql')) {
-    let unreadable = stray || fields.some((f) => f.dyn && EXPANDS.test(f.key)); const texts = [];
-    for (const f of fields.filter((f) => f.key === 'query')) texts.push(f.dyn ? null : !f.raw && f.value.startsWith('@') ? read(f.value.slice(1), false) : f.value);
+  if (unreadable) return refuse('prFlow', `The hooks cannot read this gh api call (a shell variable outside double quotes, a command or a shell list), ${UNSEEN}`);
+  const writes = methodDyn || (method ? method !== 'GET' : fields.length + inputs.length > 0);
+  const path = endpoint === null || endpointDyn ? null : apiPath(endpoint);
+  const read = (file, dyn) => (dyn ? null : file === '-' ? stdin : readText(resolve(cwd, file)));
+  if (path === 'graphql' || path?.endsWith('/graphql')) {
+    const texts = fields.filter((f) => f.key === 'query').map((f) => (f.dyn ? null : !f.raw && f.value.startsWith('@') ? read(f.value.slice(1), false) : f.value));
     // --input is a JSON body, and GitHub reads its \u escapes as letters, so the hooks read the decoded query.
-    for (const input of inputs) { try { const q = JSON.parse(read(input.value, input.dyn)).query; texts.push(typeof q === 'string' ? q : null); } catch { unreadable = true; } }
+    for (const input of inputs) { try { const q = JSON.parse(read(input.value, input.dyn)).query; texts.push(typeof q === 'string' ? q : null); } catch { texts.push(null); } }
     const text = texts.join('\n');
-    if (unreadable || texts.includes(null)) refuse('prFlow', `The hooks cannot read this GraphQL query (a shell variable, a command, a pipe or a missing file), ${UNSEEN}`);
+    if (texts.includes(null)) refuse('prFlow', `The hooks cannot read this GraphQL query (a shell variable, a command, a pipe or a missing file), ${UNSEEN}`);
     else if (GATED_MUTATIONS.test(text)) refuse('prFlow', 'A GraphQL merge or mark-ready names no pull request number, so the hooks cannot check its review. Use gh pr merge --merge or gh pr ready.');
     else if (PR_MUTATIONS.test(text)) refuse('bypassFlags', AROUND);
     return;
   }
   if (!writes) return;
-  if (endpointDyn || endpoint === null) return refuse('prFlow', `The hooks cannot read where this gh api call writes (a shell variable or a command), ${UNSEEN}`);
-  const gated = GATED_REST.exec(endpoint);
+  if (path === null) return refuse('prFlow', `The hooks cannot read where this gh api call writes (a shell variable or a command), ${UNSEEN}`);
+  const gated = GATED_REST.exec(path);
+  // A route that names a pull request merge or mark-ready in a shape the gate does not know is refused, not guessed.
+  if (!gated && /(^|\/)pulls\//.test(path) && /merge|ready_for_review/.test(path))
+    return refuse('prFlow', `The hooks do not know the route ${path}, ${UNSEEN}`);
+  // Another repository's hooks judge its own pull requests; {owner}/{repo} is the repository of the folder.
+  const [, owner, name, number, action] = gated ?? [];
+  const slug = gated && !(owner === '{owner}' || name === '{repo}') ? `${owner}/${name}` : undefined;
+  if (slug ? !(git(ctx.root, 'remote', 'get-url', 'origin') ?? '').toLowerCase().includes(slug.toLowerCase()) : !inRepo) return;
   if (!gated) {
-    if (/(^|\/)(pulls|merges|git\/refs)(\/|$)/.test(endpoint)) refuse('bypassFlags', AROUND);
+    if (/(^|\/)(pulls|merges|git\/refs)(\/|$)/.test(path)) refuse('bypassFlags', AROUND);
     return;
   }
-  const [, owner, name, number, action] = gated;
-  const slug = owner === '{owner}' || name === '{repo}' ? undefined : `${owner}/${name}`;
+  if (action === 'ccr/auto_merge' && method === 'DELETE') return; // turning auto-merge off, like gh pr merge --disable-auto
   const merging = action !== 'ccr/ready_for_review';
   if (merging) {
     const way = fields.filter((f) => f.key === 'merge_method').at(-1);
-    if (!way || way.dyn || way.value !== 'merge') refuse('mergeMethod', 'Merge with a merge commit: give -f merge_method=merge.');
+    // With --input, gh sends the fields as the query string and the body carries the real merge method.
+    if (inputs.length || !way || way.dyn || way.value !== 'merge') refuse('mergeMethod', 'Merge with a merge commit: give -f merge_method=merge and no --input.');
   }
   gateChecks(ctx, number, slug, merging, refuse);
 }
