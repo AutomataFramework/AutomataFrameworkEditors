@@ -44,6 +44,18 @@ Not indexed in Graphify: the last free Graphify slot went to Examples (owner, 20
 The kit's allow lists (`release`, Sized runs) apply as written, less the paths below that the product ships.
 - Ships: `src/**`, `apps/**` once they exist.
 
+
+## Commands that never prompt
+
+The owner approves nothing routine. `.claude/settings.json` lets these run with no prompt, so write them this way:
+- One command per Bash call: no pipes, loops, `&&` chains or shell variables.
+- `gh api` with the endpoint first: `gh api repos/AutomataFramework/<repo>/<path> …`, flags after.
+- Reads: no `-X`; add query fields as `?per_page=5` in the endpoint.
+- Writes: `-f`/`-F` inline fields with `-X POST|PUT|PATCH`, bodies as one plain line, or a PR or comment body
+  from a file with `--input <scratchpad file>` and no `-X` (a plain POST).
+- These ask on purpose: any DELETE, `--input` with `-X`, `--method`, writes to rulesets, branch protection,
+  releases, tags or transfer, and `default_branch=`, `visibility=`, `private=`, `force=` fields.
+
 ## Gotchas
 
 - GitHub `schedule` crons fire late or not at all here; periodic jobs go on a Cloudflare cron.

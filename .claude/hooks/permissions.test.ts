@@ -27,8 +27,9 @@ const ALLOW = [
 // Write-only asks (owner 2026-12-02 00:02 UTC, "I'm not going to keep doing these approvals"): reads and routine PR
 // writes run with no prompt; deletes, odd ways of naming the method, raw bodies, path tricks, repo settings fields and
 // writes to the guarded endpoints still ask. Markers carry a dash or space so PR text and base64 content never ask.
+// A body file (--input) on a plain POST runs (PR create, comment); with any -X, or on a guarded endpoint, it asks.
 // -i is gh api's only one-letter switch with no value, so ` -ii` covers every repeated group before a method or field.
-const WRITE = ['-X P', '-X p', '-XP', '-Xp', '-f', '-F', ' -iX', ' -if', ' -iF'];
+const WRITE = ['-X P', '-X p', '-XP', '-Xp', '-f', '-F', ' -iX', ' -if', ' -iF', '--input'];
 const GUARDED = ['/rulesets', '/protection', '/transfer', '/releases', '/tags'];
 const ASK = [
   'Bash(gh api *-X D*)',
@@ -41,7 +42,10 @@ const ASK = [
   'Bash(gh api *--method*)',
   'Bash(gh api * -iX*)',
   'Bash(gh api * -ii*)',
-  'Bash(gh api *--input*)',
+  'Bash(gh api *--input*-X*)',
+  'Bash(gh api *-X*--input*)',
+  'Bash(gh api */git/refs*--input*)',
+  'Bash(gh api *--input*/git/refs*)',
   'Bash(gh api */..*)',
   'Bash(gh api *%2e*)',
   'Bash(gh api *%2E*)',
@@ -126,6 +130,8 @@ describe('allow rules', () => {
       `gh api ${F}/pulls/61/requested_reviewers -f reviewers[]=mcthaydt`,
       `gh api ${F}/pulls/61 -X PATCH -f body=updated`,
       `gh api ${F}/git/refs -f ref=refs/heads/claude/x -f sha=abc`,
+      `gh api ${F}/pulls --input /tmp/claude-0/-home-user/c72b847a/scratchpad/pr.json --jq .number,.html_url`,
+      `gh api ${F}/issues/61/comments --input /tmp/claude-0/-home-user/x/scratchpad/c.json`,
     ])
       expect([cmd, decide(cmd)]).toEqual([cmd, 'allow']);
   });
@@ -163,6 +169,14 @@ describe('allow rules', () => {
       `gh api -X PUT ${S}/rulesets/1 -f enforcement=disabled`,
       `gh api -f name=x ${S}/rulesets`,
       `gh api ${F}/../../user/repos -f name=x`,
+      `gh api ${F} -X PATCH --input r.json`,
+      `gh api ${F} --input r.json -X PATCH`,
+      `gh api ${S}/rulesets --input r.json`,
+      `gh api ${F}/branches/main/protection --input p.json -X PUT`,
+      `gh api ${F}/releases --input rel.json`,
+      `gh api ${F}/git/refs --input tag.json`,
+      `gh api --input tag.json ${F}/git/refs`,
+      `gh api ${F}/git/refs/heads/main --input f.json -iXPATCH`,
       `gh api ${F}/git/refs/heads/claude/x -iiXDELETE`,
       `gh api ${F}/git/refs/heads/claude/x -iiiXDELETE`,
       `gh api ${S}/rulesets/1 -iiXPUT`,
