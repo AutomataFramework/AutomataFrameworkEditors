@@ -6,7 +6,7 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 (handoff): Short, plain updates. Decision cards only when needed. Speed matters, but look and scale matter more.
 - 2026-12-01 (handoff): The owner won't run commands. Use the owner's Mac (Remote Control, or the browser) for owner-side steps; never ask the owner to type secrets into a page.
 - 2026-12-01 (handoff): Tell the owner whenever you break a rule.
-- 2026-12-01 (handoff): Look work: "Fable designs, Opus plans, Sonnet builds", mockups first, owner picks.
+- 2026-12-01 (handoff): Look work: "Fable designs, Opus plans, Sonnet builds", mockups first, owner picks. Sonnet builds is replaced by the 2026-12-02 03:46 UTC line.
 - 2026-12-01 (handoff): Ask for product choices, money and new accounts. Everything else: do it and report.
 - 2026-12-01 (handoff): Never name private games in public repos.
 - 2026-12-01 (handoff): Input priority: touch first, then gamepad, then keyboard and mouse, with the Mac trackpad first class.
@@ -31,3 +31,4 @@ Every instruction the owner gives, one dated line each, written in the turn it i
 - 2026-12-01 17:21 UTC: "You don't need to ask me permission to merge things": no merge cards. Merge once the review passes and CI is green, then report.
 - 2026-12-01 19:31 UTC: "assume they pass, but mark that we didn't actually do it; we also don't have iphone, just ipad": the owner has an iPad, not an iPhone, so Apple mobile checks use iPad Safari. A check the owner chooses to skip is written "assumed to pass, not tested", never as passed.
 - 2026-12-01 20:16 UTC: "yes" to fewer GitHub prompts (allow rules for quoted org endpoints, `search/` and `-X GET` reads, spec `2026-12-01-gh-read-allow-rules-design.md` in Framework). How to write commands so they match: one command per Bash call (no `;`, `&&`, pipes into loops or `for` loops); `gh api` with the endpoint first, unquoted, flags after; a read with fields is `gh api -X GET <endpoint> -f …` (fields alone make it a POST); merge with `gh pr merge N --merge --auto`, or in the cloud, where GraphQL is blocked, `gh api repos/<owner>/<repo>/pulls/N/ccr/auto_merge -X PUT -f merge_method=merge`.
+- 2026-12-02 03:46 UTC: "replace sonnet with opus for implementation": builders and fixers run on Opus 5.5, medium effort (high for a job marked hard or after a medium try fails), never Sonnet, as Settings in CLAUDE.md says. Look work is now "Fable designs, Opus plans, Opus builds". This replaces the Sonnet part of the 2026-12-01 Look work line.
