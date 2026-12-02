@@ -24,6 +24,7 @@
       "Bash(gh api *-X '*)",
       "Bash(gh api *--method*)",
       "Bash(gh api * -iX*)",
+      "Bash(gh api * -ii*)",
       "Bash(gh api *--input*)",
       "Bash(gh api */..*)",
       "Bash(gh api *%2e*)",

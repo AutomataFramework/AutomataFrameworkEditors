@@ -27,6 +27,7 @@ const ALLOW = [
 // Write-only asks (owner 2026-12-02 00:02 UTC, "I'm not going to keep doing these approvals"): reads and routine PR
 // writes run with no prompt; deletes, odd ways of naming the method, raw bodies, path tricks, repo settings fields and
 // writes to the guarded endpoints still ask. Markers carry a dash or space so PR text and base64 content never ask.
+// -i is gh api's only one-letter switch with no value, so ` -ii` covers every repeated group before a method or field.
 const WRITE = ['-X P', '-X p', '-XP', '-Xp', '-f', '-F', ' -iX', ' -if', ' -iF'];
 const GUARDED = ['/rulesets', '/protection', '/transfer', '/releases', '/tags'];
 const ASK = [
@@ -39,6 +40,7 @@ const ASK = [
   "Bash(gh api *-X '*)",
   'Bash(gh api *--method*)',
   'Bash(gh api * -iX*)',
+  'Bash(gh api * -ii*)',
   'Bash(gh api *--input*)',
   'Bash(gh api */..*)',
   'Bash(gh api *%2e*)',
@@ -161,6 +163,12 @@ describe('allow rules', () => {
       `gh api -X PUT ${S}/rulesets/1 -f enforcement=disabled`,
       `gh api -f name=x ${S}/rulesets`,
       `gh api ${F}/../../user/repos -f name=x`,
+      `gh api ${F}/git/refs/heads/claude/x -iiXDELETE`,
+      `gh api ${F}/git/refs/heads/claude/x -iiiXDELETE`,
+      `gh api ${S}/rulesets/1 -iiXPUT`,
+      `gh api ${S}/rulesets -iif name=x`,
+      `gh api ${F}/releases -iiF tag_name=v1`,
+      `gh api ${F}/git/refs/tags/v1 -iiXPATCH -iif sha=abc`,
       `gh api ${F}/%2e%2e/%2E%2E/user/repos`,
     ])
       expect([cmd, decide(cmd)]).toEqual([cmd, 'ask']);
