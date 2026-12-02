@@ -3,6 +3,7 @@
 // still judge every call first; these rules only remove the prompt. The same block sits in all four repos.
 // Read rules (owner 2026-12-01 20:16 UTC; spec 2026-12-01-gh-read-allow-rules-design.md): quoted org endpoints,
 // search and -X GET reads stop asking; -X GET can carry a write, so the asks scoped to it keep that asking.
+// Write-only asks (owner 2026-12-02): see ASK below.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,24 +24,33 @@ const ALLOW = [
   'Bash(gh api search/*)',
   'Bash(gh api -X GET *)',
 ];
+// Write-only asks (owner 2026-12-02 00:02 UTC, "I'm not going to keep doing these approvals"): reads and routine PR
+// writes run with no prompt; deletes, odd ways of naming the method, raw bodies, path tricks, repo settings fields and
+// writes to the guarded endpoints still ask. Markers carry a dash or space so PR text and base64 content never ask.
+const WRITE = ['-X P', '-X p', '-XP', '-Xp', '-f', '-F', ' -iX', ' -if', ' -iF'];
+const GUARDED = ['/rulesets', '/protection', '/transfer', '/releases', '/tags'];
 const ASK = [
-  'Bash(gh api *DELETE*)',
-  'Bash(gh api *delete*)',
-  'Bash(gh api *Delete*)',
-  'Bash(gh api *default_branch*)',
-  'Bash(gh api *rulesets*)',
-  'Bash(gh api *protection*)',
+  'Bash(gh api *-X D*)',
+  'Bash(gh api *-X d*)',
+  'Bash(gh api *-XD*)',
+  'Bash(gh api *-Xd*)',
+  'Bash(gh api *-X=*)',
+  'Bash(gh api *-X "*)',
+  "Bash(gh api *-X '*)",
+  'Bash(gh api *--method*)',
+  'Bash(gh api * -iX*)',
+  'Bash(gh api *--input*)',
+  'Bash(gh api */..*)',
+  'Bash(gh api *%2e*)',
+  'Bash(gh api *%2E*)',
+  'Bash(gh api *default_branch=*)',
+  'Bash(gh api *visibility=*)',
+  'Bash(gh api *private=*)',
+  'Bash(gh api *force=*)',
+  ...GUARDED.flatMap((p) => WRITE.flatMap((w) => [`Bash(gh api *${p}*${w}*)`, `Bash(gh api *${w}*${p}*)`])),
   'Bash(gh repo edit *--default-branch*)',
   'Bash(gh repo edit *--visibility*)',
   'Bash(gh pr merge *--admin*)',
-  'Bash(gh api *--input*)',
-  'Bash(gh api *visibility*)',
-  'Bash(gh api *private*)',
-  'Bash(gh api */transfer*)',
-  'Bash(gh api *releases*)',
-  'Bash(gh api *tags*)',
-  'Bash(gh api *force*)',
-  'Bash(gh api *..*)',
   'Bash(gh api -X GET *-X*)',
   'Bash(gh api -X GET *iX*)',
   'Bash(gh api -X GET *--method*)',
@@ -56,10 +66,11 @@ const ASK = [
   'Bash(gh api -X GET *$*)',
 ];
 
-// Claude Code's reading of a Bash rule: `*` is any text, a trailing ` *` also matches the bare command; deny, then
-// ask, then allow, and nothing matched asks.
-const matches = (rule: string, cmd: string) => {
-  const body = /^Bash\(([\s\S]*)\)$/.exec(rule)?.[1];
+// Claude Code's reading of a Bash rule: `*` is any text, a trailing ` *` also matches the bare command, and runs of
+// spaces count as one (checked with the real matcher 2026-12-02); deny, then ask, then allow, and nothing matched asks.
+const matches = (rule: string, raw: string) => {
+  const cmd = raw.replace(/ {2,}/g, ' ');
+  const body = /^Bash\(([\s\S]*)\)$/.exec(rule)?.[1]?.replace(/ {2,}/g, ' ');
   if (body === undefined) return false;
   const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[\\s\\S]*');
   const re = body.endsWith(' *') ? `${esc(body.slice(0, -2))}(?: [\\s\\S]*)?` : esc(body);
@@ -89,12 +100,70 @@ describe('allow rules', () => {
     expect(permissions.deny ?? []).toEqual([]);
   });
 
-  test('what moves the review gate, deletes or publishes still asks', () => {
-    for (const rule of [
-      'default_branch', 'rulesets', 'protection', '--default-branch', '--visibility', '--admin', 'DELETE', 'delete', 'Delete',
-      '--input', 'visibility', 'private', '/transfer', 'releases', 'tags', 'force', '..',
+  test('reads of guarded endpoints and routine PR writes run with no prompt', () => {
+    const F = 'repos/AutomataFramework/AutomataFramework';
+    for (const cmd of [
+      'gh api repos/AutomataFramework/AutomataFrameworkSite/rulesets',
+      'gh api repos/AutomataFramework/AutomataFrameworkEditors/rulesets',
+      `gh api ${F}/rulesets --jq .[].name`,
+      `gh api ${F}/branches/main/protection`,
+      `gh api ${F}/tags`,
+      `gh api ${F}/releases/latest`,
+      `gh api ${F}/git/refs/tags`,
+      `gh api ${F}/compare/main...claude/x`,
+      `gh api ${F}/commits?per_page=5`,
+      `gh api -X GET ${F}/rulesets`,
+      `gh api ${F}/releases?per_page=5`,
+      `gh api ${F}/pulls -X POST -f title=t -f head=claude/x -f base=main -f body="Fix the delete button... Editors is private; tags and releases later. No force-push."`,
+      `gh api ${F}/issues/61/comments -f body="Deleted the old visibility note..."`,
+      `gh api ${F}/pulls/61/reviews -f event=COMMENT -f body=ok`,
+      `gh api ${F}/pulls/61/ccr/auto_merge -X PUT -f merge_method=merge`,
+      `gh api ${F}/pulls/61/ccr/ready_for_review -X POST`,
+      `gh api ${F}/contents/docs/a.md -X PUT -f message=m -f content=aXDdXPXpXd== -f branch=claude/x`,
+      `gh api ${F}/issues/61/assignees -f assignees[]=mcthaydt`,
+      `gh api ${F}/pulls/61/requested_reviewers -f reviewers[]=mcthaydt`,
+      `gh api ${F}/pulls/61 -X PATCH -f body=updated`,
+      `gh api ${F}/git/refs -f ref=refs/heads/claude/x -f sha=abc`,
     ])
-      expect(permissions.ask?.some((r: string) => r.includes(`*${rule}*`))).toBe(true);
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'allow']);
+  });
+
+  test('deletes, repo settings, publishing and gate changes still ask', () => {
+    const F = 'repos/AutomataFramework/AutomataFramework';
+    const S = 'repos/AutomataFramework/AutomataFrameworkSite';
+    for (const cmd of [
+      `gh api ${F} -X DELETE`,
+      `gh api ${F} -XDELETE`,
+      `gh api ${F} -X delete`,
+      `gh api ${F} --method DELETE`,
+      `gh api ${F} -X "DELETE"`,
+      `gh api ${F} -X 'DELETE'`,
+      `gh api ${F} -X=DELETE`,
+      `gh api ${F} -X  DELETE`,
+      `gh api ${F} -iXDELETE`,
+      `gh api ${F}/git/refs/heads/claude/x -X DELETE`,
+      `gh api ${F}/issues/comments/1 -X DELETE`,
+      `gh api ${F} -X PATCH -f default_branch=dev`,
+      `gh api ${F} -X PATCH -F private=false`,
+      `gh api ${F} -X PATCH -f visibility=public`,
+      `gh api ${F}/git/refs/heads/main -X PATCH -F force=true -f sha=abc`,
+      `gh api ${F}/transfer -f new_owner=someone`,
+      `gh api ${F}/releases -f tag_name=v1`,
+      `gh api ${F}/git/refs -f ref=refs/tags/v1 -f sha=abc`,
+      `gh api ${F}/git/tags -F tag=v1`,
+      `gh api ${S}/rulesets -X POST -f name=x`,
+      `gh api ${S}/rulesets/1 -X PUT -f enforcement=disabled`,
+      `gh api ${S}/rulesets/1 -XPUT -f enforcement=disabled`,
+      `gh api ${S}/rulesets/1 -iXPUT`,
+      `gh api ${S}/rulesets/1 --input r.json`,
+      `gh api ${F}/branches/main/protection -X PUT -F enforce_admins=true`,
+      `gh api ${F}/branches/main/protection/enforce_admins -X POST`,
+      `gh api -X PUT ${S}/rulesets/1 -f enforcement=disabled`,
+      `gh api -f name=x ${S}/rulesets`,
+      `gh api ${F}/../../user/repos -f name=x`,
+      `gh api ${F}/%2e%2e/%2E%2E/user/repos`,
+    ])
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'ask']);
   });
 
   test('a merge route through gh api does not ask: the hooks gate it, a sibling repo\'s by that repo\'s own hooks', () => {
