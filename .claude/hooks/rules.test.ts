@@ -122,7 +122,7 @@ describe('commits', () => {
     g('add', 'docs'); g('commit', '-q', '-m', 'flakes');
     write('src/x.ts', 'x'); g('add', 'src');
     expect(refused(bash(`${AS_ANN} commit -m "x\n\nChecked: lint"`))).toBe(true);
-    for (const closed of ['- Closed: fixed in abc', '* Closed: fixed in abc', '  - Closed: fixed in abc']) {
+    for (const closed of ['Closed: fixed in abc', '- Closed: fixed in abc', '* Closed: fixed in abc', '  - Closed: fixed in abc']) {
       write('docs/superpowers/flaky/b.md', `Cause: state\n${closed}\n`);
       expect([closed, refused(bash(`${AS_ANN} commit -m "x\n\nChecked: lint"`))]).toEqual([closed, false]);
     }
