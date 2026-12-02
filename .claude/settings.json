@@ -27,6 +27,8 @@
       "Bash(gh api * -ii*)",
       "Bash(gh api *--input*-X*)",
       "Bash(gh api *-X*--input*)",
+      "Bash(gh api */git/refs*--input*)",
+      "Bash(gh api *--input*/git/refs*)",
       "Bash(gh api */..*)",
       "Bash(gh api *%2e*)",
       "Bash(gh api *%2E*)",
