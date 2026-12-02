@@ -309,7 +309,7 @@ function commitChecks(ctx, args, options, env, gitOpts, heredoc, refuse) {
     refuse('liveState', `${liveFile(branch)} needs its four lines: current task, last commit, next step, open decisions.`);
   const dir = join(cwd, 'docs/superpowers/flaky');
   if (rules.flakyCap !== null && existsSync(dir)) {
-    const open = readdirSync(dir).filter((f) => f.endsWith('.md') && !/^Closed:/m.test(readText(join(dir, f)) ?? '')).length;
+    const open = readdirSync(dir).filter((f) => f.endsWith('.md') && !/^[ \t]*(?:[-*+][ \t]+)?Closed:/m.test(readText(join(dir, f)) ?? '')).length;
     const staged = lines(git(cwd, 'diff', '--cached', '--name-only'));
     if (has(args, '--all') || shortFlag(args, 'a')) staged.push(...lines(git(cwd, 'diff', '--name-only')));
     const feature = staged.some((f) => matchesAny(f, cfg.flakyCap?.featurePaths)) && !staged.some((f) => f.startsWith('docs/superpowers/flaky/'));
