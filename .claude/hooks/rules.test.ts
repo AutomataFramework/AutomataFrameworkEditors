@@ -117,6 +117,16 @@ describe('commits', () => {
     write('docs/superpowers/flaky/b.md', 'Cause: state\nClosed: fixed in abc\n'); g('add', 'docs');
     expect(refused(bash(`${AS_ANN} commit -m "x\n\nChecked: lint"`))).toBe(false);
   });
+  test('flakyCap: a Closed: line written as a list item closes the record too; a mention mid-line does not', () => {
+    write('docs/superpowers/flaky/a.md', 'Cause: race\n'); write('docs/superpowers/flaky/b.md', 'Cause: state\nthen a `Closed:` line names the run\n');
+    g('add', 'docs'); g('commit', '-q', '-m', 'flakes');
+    write('src/x.ts', 'x'); g('add', 'src');
+    expect(refused(bash(`${AS_ANN} commit -m "x\n\nChecked: lint"`))).toBe(true);
+    for (const closed of ['Closed: fixed in abc', '- Closed: fixed in abc', '* Closed: fixed in abc', '  - Closed: fixed in abc']) {
+      write('docs/superpowers/flaky/b.md', `Cause: state\n${closed}\n`);
+      expect([closed, refused(bash(`${AS_ANN} commit -m "x\n\nChecked: lint"`))]).toEqual([closed, false]);
+    }
+  });
   test('observe: a check in observe lets the call through and the next PostToolUse shows it', () => {
     config({ checked: { mode: 'observe' } });
     expect(refused(bash(`${AS_ANN} commit -m "x"`))).toBe(false);
