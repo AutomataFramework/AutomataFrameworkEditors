@@ -17,10 +17,10 @@ From a clean checkout in a cloud container, in order. First pick the Node versio
 # Node 24 as `engines` asks. Nothing to serve yet: install, then the repo's checks.
 pnpm install --frozen-lockfile
 pnpm lint
-bun test
+bun test ./.claude/hooks/   # plain `bun test` takes over once a tests/ folder exists
 ```
 
-It is ready when `pnpm install` prints "Done" (there is no app to answer yet). Last clean start, timed with `date` before and after: 14 seconds from a clean clone to installed (16:47:18 to 16:47:32 UTC, 2026-12-08), on commit 374cabb.
+It is ready when `pnpm install` prints "Done" (there is no app to answer yet). Last clean start, timed with `date` before and after: 19 seconds from a clean clone to installed, 99 seconds through lint and the tests (16:57:51 to 16:59:30 UTC, 2026-12-08), on commit 6f0f884.
 
 ## Drive it
 
