@@ -11,7 +11,7 @@ A small change (a copy fix, one screen) gets step 1 only, by the session that ma
 
 ## Approved pictures
 
-- There is an approved picture of every screen at the 3 sizes of the device matrix in Settings, signed in and signed out where the screen differs. Moving screens are shot at set moments (still frames, fonts loaded, frozen clocks, changing counts masked), so the same code gives the same picture.
+- There is an approved picture of every screen at the 3 sizes of the device matrix in Settings, signed in and signed out where the screen differs. Moving screens are shot at set moments (still frames, fonts loaded, frozen clocks, changing counts masked), so the same code gives the same picture. Play is also shot twice, 3 s apart: what should move must move.
 - CI compares every screen the change reaches with its approved picture. A pixel change fails CI until the owner approves the new picture on the screens page. Every changed picture waits for the owner on the screens page before merge; the approval is one line under the `## Approved screens` heading of `docs/superpowers/history.md`, `- <date>, #<number> at <sha7>: <screens>`, and the hooks read it from `main`. A picture is never re-recorded to hide a defect.
 
 ## Shoot what the change touches

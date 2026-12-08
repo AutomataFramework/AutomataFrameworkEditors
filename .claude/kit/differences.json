@@ -1,0 +1,212 @@
+{
+  "differences": [
+    {
+      "file": "CLAUDE.md",
+      "reason": "O1: one thing at a time, all sessions on the current slice (owner 2026-12-02 02:47 UTC)",
+      "adds": [
+        "- Work sessions at once: 5 at most, all on the current slice, and at most 3 writing code (implementers)."
+      ],
+      "drops": [
+        "- Work sessions at once: 5 at most, working by vertical slice, several slices at once across the repos (slices in one repo own separate files), and at most 3 writing code (implementers)."
+      ]
+    },
+    {
+      "file": "CLAUDE.md",
+      "reason": "O4: one pulse an hour (owner card \"Cut pulse cost while pulses wrongly run on Opus?\", 2026-12-08 15:33 UTC)",
+      "adds": [
+        "- Pulse: every hour, run by a Haiku 5.5 checker. A pulse that finds nothing wrong says nothing."
+      ],
+      "drops": [
+        "- Pulse: every 30 minutes, run by a Haiku 5.5 checker. A pulse that finds nothing wrong says nothing."
+      ]
+    },
+    {
+      "file": ".claude/hooks/rules.mjs",
+      "reason": "P1: planAudit (KIT-a) and previewLink (KIT-p), owner 2026-12-03 01:08 UTC",
+      "adds": [
+        "// The playable preview link line the preview job writes atop every body (KIT-p). Only a line that ends with the marker",
+        "// counts, as the job itself reads it. Not on create: the job adds the line once the pull request is open.",
+        "const hasLinkLine = (body, marker) => (body ?? '').split(/\\r?\\n/).some((line) => line.trimEnd().endsWith(marker));",
+        "",
+        "// Ready and merge: the body on GitHub has the line.",
+        "function previewLinkCheck(ctx, body, refuse) {",
+        "  const marker = ctx.cfg.previewLink?.marker;",
+        "  if (marker && !hasLinkLine(body, marker))",
+        "    refuse('previewLink', 'The pull request body has no playable preview link line yet. The preview job writes it: wait for its run. If the run failed, fix the preview and report it; never write the line by hand. If you pasted the preview link into the body yourself, remove it and push again, so the job can add its line.');",
+        "}",
+        "// A body edit: refused only when it drops a line the body on GitHub has now. An edit that keeps a line cannot drop one,",
+        "// so GitHub is read only when the new body has none; when it cannot be read, the edit is refused.",
+        "function previewLinkEdit(ctx, pr, repo, body, refuse) {",
+        "  if (!marker || body === null || hasLinkLine(body, marker)) return;",
+        "  const p = readPr(ctx.cwd, pr, repo);",
+        "  if (p === null) return refuse('previewLink', 'Could not read the pull request (gh pr view and the REST API both failed), so the hooks cannot tell whether this edit drops its preview link line.');",
+        "  if (hasLinkLine(p.body, marker))",
+        "    refuse('previewLink', `This edit drops the playable preview link line (the line ending with ${marker}). Start from the body on GitHub now and leave that line as it is.`);",
+        "  // The newest trusted verdict that still covers the head, or null; prFlow and planAudit read the same one.",
+        "  const newestVerdict = () => [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))",
+        "    .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\\n')[0]) }))",
+        "    .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1))",
+        "    .find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef))?.m ?? null;",
+        "    const newest = newestVerdict();",
+        "    else if (newest[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);",
+        "  // A spec or plan goes ready or merges only on its plan audit's PASS, in every lane (KIT-a).",
+        "  const plans = (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, cfg.planAudit?.paths));",
+        "  if (plans.length && newestVerdict()?.[2] !== 'PASS')",
+        "    refuse('planAudit', `This pull request changes a spec or plan (${plans.slice(0, 3).join(', ')}): it needs its plan audit's PASS naming ${short} before it goes ready or merges.`);",
+        "  previewLinkCheck(ctx, p.body ?? '', refuse);",
+        "      if (sub === 'edit' && body !== null) { bodyChecks(here, body, refuse); previewLinkEdit(here, pr, repo, body, refuse); }",
+        "    if (input.body !== undefined) { bodyChecks(ctx, input.body, refuse); previewLinkEdit(ctx, input.pullNumber, repo, input.body, refuse); }"
+      ],
+      "drops": [
+        "    const verdicts = [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))",
+        "      .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\\n')[0]) }))",
+        "      .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1));",
+        "    const newest = verdicts.find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef));",
+        "    else if (newest.m[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);",
+        "      if (sub === 'edit' && body !== null) bodyChecks(here, body, refuse);",
+        "    if (input.body !== undefined) bodyChecks(ctx, input.body, refuse);"
+      ]
+    },
+    {
+      "file": ".claude/hooks/rules.test.ts",
+      "reason": "P1: the tests of planAudit (KIT-a) and previewLink (KIT-p), owner 2026-12-03 01:08 UTC",
+      "adds": [
+        "const LINK_LINE = '**[Play the test game for this pull request](https://pr-5.example.dev)** <!-- automata-preview-link -->';",
+        "const GOOD_BODY = `${LINK_LINE}\\n\\n## Lane\\n2\\n\\n## Acceptance criteria\\n- works\\n\\n## Reaches\\n- the home screen\\n\\nRequested by **Ann**`;",
+        "const NO_LINK = GOOD_BODY.replace(`${LINK_LINE}\\n\\n`, '');",
+        "  test('previewLink: ready and merge need the preview link line in the body; a mention mid-line is not the line', () => {",
+        "    const a = commit('src/a.ts', 'a');",
+        "    const pass = [`${a.slice(0, 7)} PASS`];",
+        "    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) {",
+        "      const r = bash(cmd, view(a, pass, { body: NO_LINK }));",
+        "      expect([cmd, refused(r), r.text.includes('previewLink'), r.text.includes('never write the line by hand'), r.text.includes('remove it and push again')]).toEqual([cmd, true, true, true, true]);",
+        "      expect([cmd, refused(bash(cmd, view(a, pass)))]).toEqual([cmd, false]);",
+        "      const mention = NO_LINK.replace('- works', '- the <!-- automata-preview-link --> line is kept');",
+        "      expect([cmd, refused(bash(cmd, view(a, pass, { body: mention })))]).toEqual([cmd, true]);",
+        "    }",
+        "  });",
+        "  test('previewLink: an edit may not drop the line the body on GitHub has; before the job writes it, any edit goes', () => {",
+        "    const head = commit('src/a.ts', 'a');",
+        "    const onGitHub = (body: string) => ({ 'pr view': { number: 5, headRefName: 'feature', headRefOid: head, body, reviews: [], files: [], comments: [] } });",
+        "    const edit = (body: string, gh: Record<string, unknown>) => bash(`gh pr edit 5 --body-file - <<'EOF'\\n${body}\\nEOF`, gh);",
+        "    const mcp = (body: string, gh: Record<string, unknown>) => hook({ hook_event_name: 'PreToolUse', tool_name: 'mcp__github__update_pull_request', tool_input: { owner: 'o', repo: 'r', pullNumber: 5, body } }, gh);",
+        "    for (const run of [edit, mcp]) {",
+        "      // 1: the line is there and the edit drops it; kept, it goes.",
+        "      const drop = run(NO_LINK, onGitHub(GOOD_BODY));",
+        "      expect([refused(drop), drop.text.includes('previewLink'), drop.text.includes('drops')]).toEqual([true, true, true]);",
+        "      expect(refused(run(GOOD_BODY, onGitHub(GOOD_BODY)))).toBe(false);",
+        "      // 2: no line on GitHub yet (just opened, the job running or failed): with or without the line, it goes.",
+        "      expect(refused(run(NO_LINK, onGitHub(NO_LINK)))).toBe(false);",
+        "      expect(refused(run(GOOD_BODY, onGitHub(NO_LINK)))).toBe(false);",
+        "      // 3: GitHub cannot be read, and the edit has no line: refused.",
+        "      const blind = run(NO_LINK, {});",
+        "      expect([refused(blind), blind.text.includes('previewLink')]).toEqual([true, true]);",
+        "    // 4: create does not need the line yet.",
+        "    expect(refused(bash(`gh pr create --draft --body-file - <<'EOF'\\n${NO_LINK}\\nEOF`, { 'pr list': [] }))).toBe(false);",
+        "    // 8: no marker turns the check off, on edit, ready and merge.",
+        "    config({ previewLink: { marker: '' } });",
+        "    expect(refused(edit(NO_LINK, onGitHub(GOOD_BODY)))).toBe(false);",
+        "    const pass = { 'pr view': { number: 5, headRefName: 'feature', headRefOid: head, body: NO_LINK, reviews: [], files: [], comments: [{ body: `${head.slice(0, 7)} PASS`, createdAt: '2026-01-01T00:00:00Z', ...BY_ANN }] } };",
+        "    expect(refused(bash('gh pr ready 5', pass))).toBe(false);",
+        "    expect(refused(bash('gh pr merge 5 --merge', pass))).toBe(false);",
+        "  test('planAudit: a spec or plan needs a PASS on the head to go ready or merge, in lane 1 too', () => {",
+        "    const lane1 = GOOD_BODY.replace('## Lane\\n2', '## Lane\\n1');",
+        "    const head = commit('docs/superpowers/specs/x.md', 'spec');",
+        "    const specs = { body: lane1, files: [{ path: 'docs/superpowers/specs/x.md' }] };",
+        "      const none = bash(cmd, view(head, [], specs));",
+        "      expect([cmd, refused(none), none.text.includes('planAudit')]).toEqual([cmd, true, true]);",
+        "      expect([cmd, refused(bash(cmd, view(head, [`${head.slice(0, 7)} PASS`, `${head.slice(0, 7)} FAIL: 1 important`], specs)))]).toEqual([cmd, true]);",
+        "      expect([cmd, refused(bash(cmd, view(head, [`${head.slice(0, 7)} PASS`], specs)))]).toEqual([cmd, false]);",
+        "      expect([cmd, refused(bash(cmd, view(head, [], { body: lane1, files: [{ path: 'docs/notes.md' }] })))]).toEqual([cmd, false]);",
+        "  test('previewLink and planAudit read the body and the files over REST too', () => {",
+        "    const pass = [[`${head.slice(0, 7)} PASS`]];",
+        "    const noLink = { 'api repos/o/r/pulls/5': { number: 5, head: { ref: 'feature', sha: head }, body: NO_LINK } };",
+        "    expect(refused(bash('gh pr ready 5', rest(head, pass, [['docs/superpowers/specs/x.md']])))).toBe(false);",
+        "    expect(refused(bash('gh pr ready 5', rest(head, pass, [['docs/superpowers/specs/x.md']], noLink)))).toBe(true);",
+        "    const lane1 = { 'api repos/o/r/pulls/5': { number: 5, head: { ref: 'feature', sha: head }, body: GOOD_BODY.replace('## Lane\\n2', '## Lane\\n1') } };",
+        "    expect(refused(bash('gh pr merge 5 --merge', rest(head, [[]], [['docs/superpowers/specs/x.md']], lane1)))).toBe(true);",
+        "    expect(refused(bash('gh pr merge 5 --merge', rest(head, pass, [['docs/superpowers/specs/x.md']], lane1)))).toBe(false);"
+      ],
+      "drops": [
+        "const GOOD_BODY = '## Lane\\n2\\n\\n## Acceptance criteria\\n- works\\n\\n## Reaches\\n- the home screen\\n\\nRequested by **Ann**';"
+      ]
+    },
+    {
+      "file": ".claude/hooks/rules.json",
+      "reason": "Fills: the owner's login and this repo's feature paths. Extra keys: P1, planAudit (KIT-a) and previewLink (KIT-p), owner 2026-12-03 01:08 UTC",
+      "fills": [
+        "prFlow.reviewers",
+        "flakyCap.featurePaths"
+      ],
+      "extraKeys": [
+        "planAudit",
+        "previewLink"
+      ]
+    },
+    {
+      "file": ".claude/skills/release/SKILL.md",
+      "reason": "P1, owner 2026-12-03 01:08 UTC (the preview link line, a plan audit's PASS); the short Stop sentence keeps the file at 200 rows",
+      "adds": [
+        "The hooks refuse what a program can judge: identity, attribution, force-pushes, pushes to `main`, merge methods, bypass flags, pull request bodies (`## Lane`, `## Acceptance criteria`, `## Reaches`, the last line, the preview link line), drafts, the open pull request limit, a passing review naming the head, from a login in `prFlow.reviewers`, before a lane 2 or 3 merge, a plan audit's PASS before a spec or plan merges, the `Checked:` line on every commit, the live-state file's four lines and the flaky cap, and it refuses a merge whose changed pictures have no recorded approval. Each check is `off`, `observe` or `enforce` in `.claude/hooks/rules.json`. A new hook check watches for one day, then blocks: in `observe` it shows the session what it would have refused and lets the call through; once its false blocks are fixed it is set to `enforce`. There is no way past a blocking hook. The Stop hook lets go on the platform's loop guard (`stop_hook_active`), not a way past a blocking hook. A check run through `node .claude/hooks/check.mjs <name> -- <command>` is recorded, and the hooks read that record: the Stop hook stops a session from finishing while its last check failed."
+      ],
+      "drops": [
+        "The hooks refuse what a program can judge: identity, attribution, force-pushes, pushes to `main`, merge methods, bypass flags, pull request bodies (`## Lane`, `## Acceptance criteria`, `## Reaches`, the last line), drafts, the open pull request limit, a passing review naming the head, from a login in `prFlow.reviewers`, before a lane 2 or 3 merge, the `Checked:` line on every commit, the live-state file's four lines and the flaky cap, and it refuses a merge whose changed pictures have no recorded approval. Each check is `off`, `observe` or `enforce` in `.claude/hooks/rules.json`. A new hook check watches for one day, then blocks: in `observe` it shows the session what it would have refused and lets the call through; once its false blocks are fixed it is set to `enforce`. There is no way past a blocking hook. The Stop hook lets go when the platform says a stop hook is already active (`stop_hook_active`): that is the platform's loop guard, not a way past a blocking hook. A check run through `node .claude/hooks/check.mjs <name> -- <command>` is recorded, and the hooks read that record: the Stop hook stops a session from finishing while its last check failed."
+      ]
+    },
+    {
+      "file": ".claude/hooks/rules.mjs",
+      "reason": "P2: four plain pull request steps over REST (back to draft, mark a review note done, ask for a review, answer a review note), owner card D2 2026-12-08 15:35 UTC",
+      "adds": [
+        "// Four plain pull request steps that hosts refusing GraphQL can take only over REST: back to draft, mark a review note",
+        "// done, ask for a review, answer a review note. POST or PUT only (owner card D2, 2026-12-08 15:35 UTC).",
+        "const PLAIN_PR_WRITES = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/\\d+\\/(ccr\\/convert_to_draft|ccr\\/comments\\/\\d+\\/resolve|requested_reviewers|comments\\/\\d+\\/replies)$/;",
+        "    // With fields and no -X, gh sends a POST; a method the hooks cannot read stays refused.",
+        "    if (PLAIN_PR_WRITES.test(path) && !methodDyn && ['POST', 'PUT'].includes(method ?? 'POST')) return;"
+      ]
+    },
+    {
+      "file": ".claude/hooks/rules.test.ts",
+      "reason": "Tests of P1 and P2: the planAudit PASS through notes commits (queue row KIT-fix, #133), the four plain pull request steps (owner card D2, 2026-12-08 15:35 UTC), and the previewLink marker where a repo has no preview job (owner card D1, 2026-12-08 15:35 UTC)",
+      "adds": [
+        "  test('previewLink: the marker in rules.json is the one the preview job writes; with no preview job, the check is watched', async () => {",
+        "    const rules = JSON.parse(readFileSync(`${HOOKS}/rules.json`, 'utf8'));",
+        "    const preview = join(HOOKS, '..', '..', 'scripts', 'preview.ts');",
+        "    if (existsSync(preview)) expect(rules.previewLink.marker).toBe((await import(preview)).bodyMarker);",
+        "    else {",
+        "      const watching: { check: string; mode: string }[] = JSON.parse(readFileSync(join(HOOKS, '..', 'kit', 'differences.json'), 'utf8')).watching;",
+        "      expect(watching.find((w) => w.check === 'previewLink')?.mode).toBe(rules.previewLink.mode);",
+        "  test('planAudit: its PASS carries through an audit commit and a live-state delete, not code (KIT-fix, #133)', () => {",
+        "    commit('docs/superpowers/live/feature.md', 'Task: x\\nLast commit: a\\nNext step: b\\nOpen decisions: none\\n');",
+        "    const pass = [`${head.slice(0, 7)} PASS`];",
+        "    const specs = { files: [{ path: 'docs/superpowers/specs/x.md' }] };",
+        "    commit('docs/superpowers/audits/x.md', 'audit');",
+        "    g('rm', '-q', 'docs/superpowers/live/feature.md'); g('commit', '-q', '-m', 'Live state gone\\n\\nChecked: none (test)');",
+        "    const notes = g('rev-parse', 'HEAD');",
+        "    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) expect([cmd, refused(bash(cmd, view(notes, pass, specs)))]).toEqual([cmd, false]);",
+        "    const code = commit('src/a.ts', 'a');",
+        "    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) expect([cmd, refused(bash(cmd, view(code, pass, specs)))]).toEqual([cmd, true]);",
+        "  test('bypassFlags: four plain pull request steps go over REST; every other write to pulls, merges or refs is refused (D2)', () => {",
+        "    for (const cmd of ['gh api -X POST repos/o/r/pulls/5/ccr/convert_to_draft', 'gh api -X PUT repos/o/r/pulls/5/ccr/convert_to_draft',",
+        "      'gh api -X POST repos/o/r/pulls/5/ccr/comments/123/resolve', 'gh api -X POST repos/o/r/pulls/5/requested_reviewers -f \"reviewers[]=mcthaydt\"',",
+        "      'gh api -X POST repos/o/r/pulls/5/comments/123/replies -f body=Fixed', 'gh api repos/o/r/pulls/5/requested_reviewers -f \"reviewers[]=mcthaydt\"',",
+        "      'gh api repos/o/r/pulls/5/comments/123/replies -f body=Fixed'])",
+        "      expect([cmd, refused(bash(cmd))]).toEqual([cmd, false]);",
+        "    for (const cmd of ['gh api -X DELETE repos/o/r/pulls/5/ccr/convert_to_draft', 'gh api -X DELETE repos/o/r/pulls/5/ccr/comments/123/resolve',",
+        "      'gh api -X DELETE repos/o/r/pulls/5/requested_reviewers -f \"reviewers[]=mcthaydt\"', 'gh api -X DELETE repos/o/r/pulls/5/comments/123/replies',",
+        "      'gh api -X PATCH repos/o/r/pulls/5/comments/123/replies -f body=x', 'gh api -X POST repos/o/r/pulls/5/reviews -f event=APPROVE',",
+        "      'gh api -X PUT repos/o/r/pulls/5/update-branch', 'gh api -X POST repos/o/r/merges -f base=main -f head=feature',",
+        "      'gh api -X POST repos/o/r/git/refs/heads/x -f sha=abc', 'gh api -X PATCH repos/o/r/pulls/5 -f state=closed',",
+        "      'gh api -X POST repos/o/r/pulls/5/comments/123/replies/x -f body=x', 'M=POST && gh api -X \"$M\" repos/o/r/pulls/5/requested_reviewers -f \"reviewers[]=mcthaydt\"']) {",
+        "      const r = bash(cmd);",
+        "      expect([cmd, refused(r)]).toEqual([cmd, true]);"
+      ]
+    }
+  ],
+  "watching": [
+    {
+      "check": "previewLink",
+      "mode": "off",
+      "reason": "D1: Editors has no screen and no preview job yet, so nothing can write a play link; the check stays off until its first screen, and no-screen.test.ts goes red once an apps/ folder exists (owner card, 2026-12-08 15:35 UTC)"
+    }
+  ]
+}

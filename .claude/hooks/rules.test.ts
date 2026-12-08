@@ -11,7 +11,9 @@ const HOOKS = import.meta.dirname;
 // In a project the hooks sit in .claude/hooks/ and settings.json one folder up; in the kit's hooks/ folder, side by side.
 const SETTINGS = existsSync(join(HOOKS, 'settings.json')) ? join(HOOKS, 'settings.json') : join(HOOKS, '..', 'settings.json');
 const CLAUDE_MD = 'Every commit is authored by Ann <ann@example.com>. Pull requests end with "Requested by **Ann**".\n- Pull requests open: 3.\n- Flaky cap: 1.\n';
-const GOOD_BODY = '## Lane\n2\n\n## Acceptance criteria\n- works\n\n## Reaches\n- the home screen\n\nRequested by **Ann**';
+const LINK_LINE = '**[Play the test game for this pull request](https://pr-5.example.dev)** <!-- automata-preview-link -->';
+const GOOD_BODY = `${LINK_LINE}\n\n## Lane\n2\n\n## Acceptance criteria\n- works\n\n## Reaches\n- the home screen\n\nRequested by **Ann**`;
+const NO_LINK = GOOD_BODY.replace(`${LINK_LINE}\n\n`, '');
 const FAKE_GH = `#!/usr/bin/env node
 const answers = JSON.parse(process.env.FAKE_GH || '{}');
 const args = process.argv.slice(2).join(' ');
@@ -463,6 +465,92 @@ describe('ready and merge', () => {
     g('push', '-q', 'origin', 'main'); g('checkout', '-q', 'feature');
     expect(refused(bash('gh pr merge 5 --merge', view(head, [`${head.slice(0, 7)} PASS`], files)))).toBe(false);
   });
+  test('previewLink: ready and merge need the preview link line in the body; a mention mid-line is not the line', () => {
+    const a = commit('src/a.ts', 'a');
+    const pass = [`${a.slice(0, 7)} PASS`];
+    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) {
+      const r = bash(cmd, view(a, pass, { body: NO_LINK }));
+      expect([cmd, refused(r), r.text.includes('previewLink'), r.text.includes('never write the line by hand'), r.text.includes('remove it and push again')]).toEqual([cmd, true, true, true, true]);
+      expect([cmd, refused(bash(cmd, view(a, pass)))]).toEqual([cmd, false]);
+      const mention = NO_LINK.replace('- works', '- the <!-- automata-preview-link --> line is kept');
+      expect([cmd, refused(bash(cmd, view(a, pass, { body: mention })))]).toEqual([cmd, true]);
+    }
+  });
+  test('previewLink: an edit may not drop the line the body on GitHub has; before the job writes it, any edit goes', () => {
+    const head = commit('src/a.ts', 'a');
+    const onGitHub = (body: string) => ({ 'pr view': { number: 5, headRefName: 'feature', headRefOid: head, body, reviews: [], files: [], comments: [] } });
+    const edit = (body: string, gh: Record<string, unknown>) => bash(`gh pr edit 5 --body-file - <<'EOF'\n${body}\nEOF`, gh);
+    const mcp = (body: string, gh: Record<string, unknown>) => hook({ hook_event_name: 'PreToolUse', tool_name: 'mcp__github__update_pull_request', tool_input: { owner: 'o', repo: 'r', pullNumber: 5, body } }, gh);
+    for (const run of [edit, mcp]) {
+      // 1: the line is there and the edit drops it; kept, it goes.
+      const drop = run(NO_LINK, onGitHub(GOOD_BODY));
+      expect([refused(drop), drop.text.includes('previewLink'), drop.text.includes('drops')]).toEqual([true, true, true]);
+      expect(refused(run(GOOD_BODY, onGitHub(GOOD_BODY)))).toBe(false);
+      // 2: no line on GitHub yet (just opened, the job running or failed): with or without the line, it goes.
+      expect(refused(run(NO_LINK, onGitHub(NO_LINK)))).toBe(false);
+      expect(refused(run(GOOD_BODY, onGitHub(NO_LINK)))).toBe(false);
+      // 3: GitHub cannot be read, and the edit has no line: refused.
+      const blind = run(NO_LINK, {});
+      expect([refused(blind), blind.text.includes('previewLink')]).toEqual([true, true]);
+    }
+    // 4: create does not need the line yet.
+    expect(refused(bash(`gh pr create --draft --body-file - <<'EOF'\n${NO_LINK}\nEOF`, { 'pr list': [] }))).toBe(false);
+    // 8: no marker turns the check off, on edit, ready and merge.
+    config({ previewLink: { marker: '' } });
+    expect(refused(edit(NO_LINK, onGitHub(GOOD_BODY)))).toBe(false);
+    const pass = { 'pr view': { number: 5, headRefName: 'feature', headRefOid: head, body: NO_LINK, reviews: [], files: [], comments: [{ body: `${head.slice(0, 7)} PASS`, createdAt: '2026-01-01T00:00:00Z', ...BY_ANN }] } };
+    expect(refused(bash('gh pr ready 5', pass))).toBe(false);
+    expect(refused(bash('gh pr merge 5 --merge', pass))).toBe(false);
+  });
+  test('previewLink: the marker in rules.json is the one the preview job writes; with no preview job, the check is watched', async () => {
+    const rules = JSON.parse(readFileSync(`${HOOKS}/rules.json`, 'utf8'));
+    const preview = join(HOOKS, '..', '..', 'scripts', 'preview.ts');
+    if (existsSync(preview)) expect(rules.previewLink.marker).toBe((await import(preview)).bodyMarker);
+    else {
+      const watching: { check: string; mode: string }[] = JSON.parse(readFileSync(join(HOOKS, '..', 'kit', 'differences.json'), 'utf8')).watching;
+      expect(watching.find((w) => w.check === 'previewLink')?.mode).toBe(rules.previewLink.mode);
+    }
+  });
+  test('planAudit: a spec or plan needs a PASS on the head to go ready or merge, in lane 1 too', () => {
+    const lane1 = GOOD_BODY.replace('## Lane\n2', '## Lane\n1');
+    const head = commit('docs/superpowers/specs/x.md', 'spec');
+    const specs = { body: lane1, files: [{ path: 'docs/superpowers/specs/x.md' }] };
+    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) {
+      const none = bash(cmd, view(head, [], specs));
+      expect([cmd, refused(none), none.text.includes('planAudit')]).toEqual([cmd, true, true]);
+      expect([cmd, refused(bash(cmd, view(head, [`${head.slice(0, 7)} PASS`, `${head.slice(0, 7)} FAIL: 1 important`], specs)))]).toEqual([cmd, true]);
+      expect([cmd, refused(bash(cmd, view(head, [`${head.slice(0, 7)} PASS`], specs)))]).toEqual([cmd, false]);
+      expect([cmd, refused(bash(cmd, view(head, [], { body: lane1, files: [{ path: 'docs/notes.md' }] })))]).toEqual([cmd, false]);
+    }
+  });
+  test('planAudit: its PASS carries through an audit commit and a live-state delete, not code (KIT-fix, #133)', () => {
+    commit('docs/superpowers/live/feature.md', 'Task: x\nLast commit: a\nNext step: b\nOpen decisions: none\n');
+    const head = commit('docs/superpowers/specs/x.md', 'spec');
+    const pass = [`${head.slice(0, 7)} PASS`];
+    const specs = { files: [{ path: 'docs/superpowers/specs/x.md' }] };
+    commit('docs/superpowers/audits/x.md', 'audit');
+    g('rm', '-q', 'docs/superpowers/live/feature.md'); g('commit', '-q', '-m', 'Live state gone\n\nChecked: none (test)');
+    const notes = g('rev-parse', 'HEAD');
+    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) expect([cmd, refused(bash(cmd, view(notes, pass, specs)))]).toEqual([cmd, false]);
+    const code = commit('src/a.ts', 'a');
+    for (const cmd of ['gh pr ready 5', 'gh pr merge 5 --merge']) expect([cmd, refused(bash(cmd, view(code, pass, specs)))]).toEqual([cmd, true]);
+  });
+  test('bypassFlags: four plain pull request steps go over REST; every other write to pulls, merges or refs is refused (D2)', () => {
+    for (const cmd of ['gh api -X POST repos/o/r/pulls/5/ccr/convert_to_draft', 'gh api -X PUT repos/o/r/pulls/5/ccr/convert_to_draft',
+      'gh api -X POST repos/o/r/pulls/5/ccr/comments/123/resolve', 'gh api -X POST repos/o/r/pulls/5/requested_reviewers -f "reviewers[]=mcthaydt"',
+      'gh api -X POST repos/o/r/pulls/5/comments/123/replies -f body=Fixed', 'gh api repos/o/r/pulls/5/requested_reviewers -f "reviewers[]=mcthaydt"',
+      'gh api repos/o/r/pulls/5/comments/123/replies -f body=Fixed'])
+      expect([cmd, refused(bash(cmd))]).toEqual([cmd, false]);
+    for (const cmd of ['gh api -X DELETE repos/o/r/pulls/5/ccr/convert_to_draft', 'gh api -X DELETE repos/o/r/pulls/5/ccr/comments/123/resolve',
+      'gh api -X DELETE repos/o/r/pulls/5/requested_reviewers -f "reviewers[]=mcthaydt"', 'gh api -X DELETE repos/o/r/pulls/5/comments/123/replies',
+      'gh api -X PATCH repos/o/r/pulls/5/comments/123/replies -f body=x', 'gh api -X POST repos/o/r/pulls/5/reviews -f event=APPROVE',
+      'gh api -X PUT repos/o/r/pulls/5/update-branch', 'gh api -X POST repos/o/r/merges -f base=main -f head=feature',
+      'gh api -X POST repos/o/r/git/refs/heads/x -f sha=abc', 'gh api -X PATCH repos/o/r/pulls/5 -f state=closed',
+      'gh api -X POST repos/o/r/pulls/5/comments/123/replies/x -f body=x', 'M=POST && gh api -X "$M" repos/o/r/pulls/5/requested_reviewers -f "reviewers[]=mcthaydt"']) {
+      const r = bash(cmd);
+      expect([cmd, refused(r)]).toEqual([cmd, true]);
+    }
+  });
 });
 
 describe('cloud sessions: GraphQL is closed, so the hooks read GitHub over REST', () => {
@@ -483,6 +571,16 @@ describe('cloud sessions: GraphQL is closed, so the hooks read GitHub over REST'
     expect(refused(mcp('update_pull_request', { pullNumber: 5, draft: false }, rest(a, [[]])))).toBe(true);
     expect(refused(bash('gh pr ready 5', rest(a, [[`${a.slice(0, 7)} PASS`, `${a.slice(0, 7)} FAIL: 1 important`]])))).toBe(true);
     expect(refused(bash('gh pr ready 5 -R o/r', rest(a, [[`${a.slice(0, 7)} PASS`]])))).toBe(false);
+  });
+  test('previewLink and planAudit read the body and the files over REST too', () => {
+    const head = commit('docs/superpowers/specs/x.md', 'spec');
+    const pass = [[`${head.slice(0, 7)} PASS`]];
+    const noLink = { 'api repos/o/r/pulls/5': { number: 5, head: { ref: 'feature', sha: head }, body: NO_LINK } };
+    expect(refused(bash('gh pr ready 5', rest(head, pass, [['docs/superpowers/specs/x.md']])))).toBe(false);
+    expect(refused(bash('gh pr ready 5', rest(head, pass, [['docs/superpowers/specs/x.md']], noLink)))).toBe(true);
+    const lane1 = { 'api repos/o/r/pulls/5': { number: 5, head: { ref: 'feature', sha: head }, body: GOOD_BODY.replace('## Lane\n2', '## Lane\n1') } };
+    expect(refused(bash('gh pr merge 5 --merge', rest(head, [[]], [['docs/superpowers/specs/x.md']], lane1)))).toBe(true);
+    expect(refused(bash('gh pr merge 5 --merge', rest(head, pass, [['docs/superpowers/specs/x.md']], lane1)))).toBe(false);
   });
   test('prFlow: every page counts, for verdicts and for changed pictures', () => {
     const head = commit('tests/golden/home.png', 'png');
@@ -610,6 +708,12 @@ describe('setup', () => {
     const r = spawnSync('node', [script(), '--check'], { cwd: repo, encoding: 'utf8' });
     expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('[COMMIT AUTHOR]')]);
     write('CLAUDE.md', CLAUDE_MD);
+    const settings = JSON.parse(readFileSync(SETTINGS, 'utf8'));
+    write('.claude/settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(gh api repos/[GITHUB OWNER]/*)', 'Bash(gh api "repos/[GITHUB OWNER]/*)'] } }));
+    const s = spawnSync('node', [script(), '--check'], { cwd: repo, encoding: 'utf8' });
+    expect([s.status, s.stdout]).toEqual([1, expect.stringContaining('.claude/settings.json: [GITHUB OWNER]')]);
+    expect(s.stdout.split('.claude/settings.json: [GITHUB OWNER]').length).toBe(2);
+    write('.claude/settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(gh api repos/ann/*)'] } }));
     expect(spawnSync('node', [script(), '--check'], { cwd: repo, encoding: 'utf8' }).stdout).toContain('No blank left.');
   });
   test('--install-user adds the launcher once and keeps other settings; the launcher runs the repo below', () => {

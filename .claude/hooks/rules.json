@@ -16,7 +16,7 @@
     "mode": "enforce"
   },
   "bypassFlags": {
-    "mode": "observe"
+    "mode": "enforce"
   },
   "prBody": {
     "mode": "enforce"
@@ -41,26 +41,37 @@
     ]
   },
   "checked": {
-    "mode": "observe"
+    "mode": "enforce"
   },
   "liveState": {
-    "mode": "observe"
+    "mode": "enforce"
   },
   "flakyCap": {
-    "mode": "observe",
+    "mode": "enforce",
     "featurePaths": [
       "apps/**",
       "src/**"
     ]
   },
   "pictures": {
-    "mode": "observe",
+    "mode": "enforce",
     "paths": [
       "tests/golden/**"
     ]
   },
+  "planAudit": {
+    "mode": "enforce",
+    "paths": [
+      "docs/superpowers/specs/**",
+      "docs/superpowers/plans/**"
+    ]
+  },
+  "previewLink": {
+    "mode": "off",
+    "marker": "<!-- automata-preview-link -->"
+  },
   "testsPass": {
-    "mode": "observe"
+    "mode": "enforce"
   },
   "hookError": {
     "mode": "enforce"

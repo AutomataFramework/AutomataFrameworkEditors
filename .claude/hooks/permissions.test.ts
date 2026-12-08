@@ -1,32 +1,31 @@
-// Allow rules (owner card 2026-12-01 16:53 UTC; spec docs/superpowers/specs/2026-12-01-gh-allow-rules-design.md in
-// AutomataFramework): GitHub commands stop asking, but what moves the review gate or deletes still asks. The hooks
-// still judge every call first; these rules only remove the prompt. The same block sits in all four repos.
-// Read rules (owner 2026-12-01 20:16 UTC; spec 2026-12-01-gh-read-allow-rules-design.md): quoted org endpoints,
-// search and -X GET reads stop asking; -X GET can carry a write, so the asks scoped to it keep that asking.
-// Write-only asks (owner 2026-12-02): see ASK below.
-import { describe, expect, test } from 'bun:test';
+// Permission rules: GitHub commands run with no prompt, while deletes, repo settings, publishing and changes to the
+// review gate still ask. The hooks still judge every call first; these rules only remove the prompt. Reads never ask;
+// a write asks only when it deletes, names its method in an odd way, sends a raw body, plays path tricks, sets a repo
+// field or writes to a guarded endpoint. Setup fills [GITHUB OWNER] (as GitHub writes it) and its lowercase form.
+import { describe, expect, test } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const HOOKS = import.meta.dir;
+const HOOKS = import.meta.dirname;
 const SETTINGS = existsSync(join(HOOKS, 'settings.json')) ? join(HOOKS, 'settings.json') : join(HOOKS, '..', 'settings.json');
 const permissions = JSON.parse(readFileSync(SETTINGS, 'utf8')).permissions ?? {};
 
+// The owners the repo's rules name: the blanks in the kit, the GitHub owner as written and in lowercase in a project.
+const OWNERS: string[] = (permissions.allow ?? []).flatMap((r: string) => /^Bash\(gh api repos\/([^/*"]+)\/\*\)$/.exec(r)?.[1] ?? []);
+const O = OWNERS[0] ?? 'none';
 const ALLOW = [
   'Bash(gh pr merge *)',
-  'Bash(gh api repos/AutomataFramework/*)',
-  'Bash(gh api repos/automataframework/*)',
+  ...OWNERS.map((o) => `Bash(gh api repos/${o}/*)`),
   'Bash(gh secret set *)',
   'Bash(gh variable set *)',
   'Bash(gh repo edit *)',
-  'Bash(gh api "repos/AutomataFramework/*)',
-  'Bash(gh api "repos/automataframework/*)',
+  ...OWNERS.map((o) => `Bash(gh api "repos/${o}/*)`),
   'Bash(gh api search/*)',
   'Bash(gh api -X GET *)',
 ];
-// Write-only asks (owner 2026-12-02 00:02 UTC, "I'm not going to keep doing these approvals"): reads and routine PR
-// writes run with no prompt; deletes, odd ways of naming the method, raw bodies, path tricks, repo settings fields and
-// writes to the guarded endpoints still ask. Markers carry a dash or space so PR text and base64 content never ask.
+// Write-only asks: reads and routine PR writes run with no prompt; deletes, odd ways of naming the method, raw bodies,
+// path tricks, repo settings fields and writes to the guarded endpoints still ask. Markers carry a dash or space so
+// PR text and base64 content never ask.
 // A body file (--input) on a plain POST runs (PR create, comment); with any -X, or on a guarded endpoint, it asks.
 // -i is gh api's only one-letter switch with no value, so ` -ii` covers every repeated group before a method or field.
 const WRITE = ['-X P', '-X p', '-XP', '-Xp', '-f', '-F', ' -iX', ' -if', ' -iF', '--input'];
@@ -89,14 +88,14 @@ const decide = (cmd: string) =>
 
 describe('allow rules', () => {
   test('allow and ask hold exactly the spec lists, in order', () => {
+    expect(OWNERS.length).toBeGreaterThan(0);
     expect(permissions.allow).toEqual(ALLOW);
     expect(permissions.ask).toEqual(ASK);
   });
 
   test('no allow rule is broader than the spec', () => {
     const ghApi = [
-      'Bash(gh api repos/AutomataFramework/*)', 'Bash(gh api repos/automataframework/*)',
-      'Bash(gh api "repos/AutomataFramework/*)', 'Bash(gh api "repos/automataframework/*)',
+      ...OWNERS.flatMap((o) => [`Bash(gh api repos/${o}/*)`, `Bash(gh api "repos/${o}/*)`]),
       'Bash(gh api search/*)', 'Bash(gh api -X GET *)',
     ];
     for (const rule of permissions.allow ?? []) {
@@ -107,10 +106,10 @@ describe('allow rules', () => {
   });
 
   test('reads of guarded endpoints and routine PR writes run with no prompt', () => {
-    const F = 'repos/AutomataFramework/AutomataFramework';
+    const F = `repos/${O}/app`;
     for (const cmd of [
-      'gh api repos/AutomataFramework/AutomataFrameworkSite/rulesets',
-      'gh api repos/AutomataFramework/AutomataFrameworkEditors/rulesets',
+      `gh api repos/${O}/site/rulesets`,
+      `gh api repos/${O}/editors/rulesets`,
       `gh api ${F}/rulesets --jq .[].name`,
       `gh api ${F}/branches/main/protection`,
       `gh api ${F}/tags`,
@@ -130,15 +129,15 @@ describe('allow rules', () => {
       `gh api ${F}/pulls/61/requested_reviewers -f reviewers[]=mcthaydt`,
       `gh api ${F}/pulls/61 -X PATCH -f body=updated`,
       `gh api ${F}/git/refs -f ref=refs/heads/claude/x -f sha=abc`,
-      `gh api ${F}/pulls --input /tmp/claude-0/-home-user/c72b847a/scratchpad/pr.json --jq .number,.html_url`,
-      `gh api ${F}/issues/61/comments --input /tmp/claude-0/-home-user/x/scratchpad/c.json`,
+      `gh api ${F}/pulls --input /tmp/scratchpad/pr.json --jq .number,.html_url`,
+      `gh api ${F}/issues/61/comments --input /tmp/scratchpad/c.json`,
     ])
       expect([cmd, decide(cmd)]).toEqual([cmd, 'allow']);
   });
 
   test('deletes, repo settings, publishing and gate changes still ask', () => {
-    const F = 'repos/AutomataFramework/AutomataFramework';
-    const S = 'repos/AutomataFramework/AutomataFrameworkSite';
+    const F = `repos/${O}/app`;
+    const S = `repos/${O}/site`;
     for (const cmd of [
       `gh api ${F} -X DELETE`,
       `gh api ${F} -XDELETE`,
@@ -188,21 +187,20 @@ describe('allow rules', () => {
       expect([cmd, decide(cmd)]).toEqual([cmd, 'ask']);
   });
 
-  test('a merge route through gh api does not ask: the hooks gate it, a sibling repo\'s by that repo\'s own hooks', () => {
-    // Spec docs/superpowers/specs/2026-12-01-sibling-repo-hooks-design.md, plan unit 6.
+  test('a merge route through gh api does not ask: the hooks gate it', () => {
     expect(permissions.ask?.filter((r: string) => r.startsWith('Bash(gh api') && r.includes('merge'))).toEqual([]);
   });
 
   test('quoted org calls, searches and -X GET reads run with no prompt', () => {
     for (const cmd of [
-      'gh api "repos/AutomataFramework/AutomataFramework/pulls"',
-      'gh api "repos/automataframework/automataframeworksite/pulls/3" --jq .head.sha',
-      'gh api search/issues?q=repo:AutomataFramework/AutomataFramework',
-      'gh api -X GET search/issues -f q=repo:AutomataFramework/AutomataFramework',
+      ...OWNERS.map((o) => `gh api "repos/${o}/app/pulls"`),
+      `gh api "repos/${OWNERS.at(-1)}/site/pulls/3" --jq .head.sha`,
+      `gh api search/issues?q=repo:${O}/app`,
+      `gh api -X GET search/issues -f q=repo:${O}/app`,
       'gh api -X GET user/repos',
       'gh api -X GET orgs/x/repos -f per_page=100',
-      'gh api -X GET repos/AutomataFramework/AutomataFramework/pulls -f state=open --jq .[].number',
-      'gh api repos/AutomataFramework/x/pulls -X POST -f title=t',
+      `gh api -X GET repos/${O}/app/pulls -f state=open --jq .[].number`,
+      `gh api repos/${O}/x/pulls -X POST -f title=t`,
     ])
       expect([cmd, decide(cmd)]).toEqual([cmd, 'allow']);
   });
@@ -228,7 +226,8 @@ describe('allow rules', () => {
       'gh api -X GET zen -\\XPUT',
       "gh api -X GET zen -$'X'PUT",
       'gh api -X GET zen --input body.json',
-      'gh api "repos/AutomataFramework/x/git/refs/heads/y" -X DELETE',
+      `gh api "repos/${O}/x/git/refs/heads/y" -X DELETE`,
+      'gh api repos/someone-else/x/pulls -X POST -f title=t',
       'gh api search/../user',
       'gh api -X POST user/repos',
       'gh api user/repos -f name=x',

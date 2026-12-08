@@ -22,3 +22,6 @@ Closed milestones and standing permissions. Carried forward from
   in the setup pull request.
 - 2026-12-08 12:13 UTC: kit updated to v18 (claude-md-kit tag `v18`, commit 558b682, Base 18, Apps 12), from the v15
   content it carried; the owner's request (2026-12-08 12:04 UTC, "fetch the latest claude kit, we dropped sonnet").
+- 2026-12-08 16:49 UTC: correction to the line above: the files were v8 text, not v15 content. Checked line by line
+  against kit v18 on this date (K-D, at b0f0022); `.claude/kit/` pins the v18 text and `kit-match.test.ts` holds the
+  files to it, with the project lines listed in `.claude/kit/differences.json`.
