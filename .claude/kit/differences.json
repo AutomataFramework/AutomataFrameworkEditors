@@ -11,6 +11,16 @@
       ]
     },
     {
+      "file": "CLAUDE.md",
+      "reason": "O4: one pulse an hour (owner card \"Cut pulse cost while pulses wrongly run on Opus?\", 2026-12-08 15:33 UTC)",
+      "adds": [
+        "- Pulse: every hour, run by a Haiku 5.5 checker. A pulse that finds nothing wrong says nothing."
+      ],
+      "drops": [
+        "- Pulse: every 30 minutes, run by a Haiku 5.5 checker. A pulse that finds nothing wrong says nothing."
+      ]
+    },
+    {
       "file": ".claude/hooks/rules.mjs",
       "reason": "P1: planAudit (KIT-a) and previewLink (KIT-p), owner 2026-12-03 01:08 UTC",
       "adds": [
@@ -123,10 +133,14 @@
     },
     {
       "file": ".claude/hooks/rules.json",
-      "reason": "Fills: the owner's login and this repo's feature paths.",
+      "reason": "Fills: the owner's login and this repo's feature paths. Extra keys: P1, planAudit (KIT-a) and previewLink (KIT-p), owner 2026-12-03 01:08 UTC",
       "fills": [
         "prFlow.reviewers",
         "flakyCap.featurePaths"
+      ],
+      "extraKeys": [
+        "planAudit",
+        "previewLink"
       ]
     },
     {
@@ -188,5 +202,11 @@
       ]
     }
   ],
-  "watching": []
+  "watching": [
+    {
+      "check": "previewLink",
+      "mode": "off",
+      "reason": "D1: Editors has no screen and no preview job yet, so nothing can write a play link; the check stays off until its first screen, and no-screen.test.ts goes red once an apps/ folder exists (owner card, 2026-12-08 15:35 UTC)"
+    }
+  ]
 }

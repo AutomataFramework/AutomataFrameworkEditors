@@ -30,7 +30,7 @@ It is the first step of every slice's end (see "Slice end" in `staged-path`).
 
 - A fresh session runs it, never one that built the slice: builders skip the steps a stranger trips on.
 - It walks every journey the slice added or changed, start to finish, the way a real person would: real taps, clicks, keys and typing in the running app, on the preview or in a cloud container, at the sizes the slice affects.
-- Passing tests are not a walk. The walk uses the feature map as its list of journeys, and it runs a keyboard-only walk and a gamepad-only walk on every change to input, where the product takes that input.
+- Passing tests are not a walk. The walk uses the feature map as its list of journeys, and it runs a keyboard-only walk and a gamepad-only walk on every change to input, where the product takes that input. It looks twice (`visual-check`).
 - It writes `docs/superpowers/audits/<date>-<slice>-e2e-walk.md`, naming the commit it walked, one line per step: journey, step, PASS or FAIL, evidence. Each FAIL is Important, and the walk reruns on failed and touched journeys until every step passes.
 - It uses test accounts, payments and phone numbers. A step that would spend real money, send a real message or write real data waits for its standing permission. The owner's walk starts only when every step passes.
 
