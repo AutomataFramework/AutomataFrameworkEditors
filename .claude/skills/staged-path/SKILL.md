@@ -10,6 +10,7 @@ description: Use when work is uncertain, waits on a decision or other work, or i
 - **Superpowers.** Its skills run the steps below (brainstorming, writing-plans, executing-plans); where they differ from these rules, these rules win. Verification in `build` replaces its testing skills, and a final review it asks for is the one review (`review`).
 - **Splitting.** Split by what a mistake costs, not by folder: one unit, one input, one output, one lane. Each unit is a row in the plan: its name, the units it waits on, the files it owns, its output and its check. A unit waits on another when it reads its output or they touch the same file, interface or schema; the rest run side by side up to the writer limit. A step with one right answer (merge, rank, dedupe, compare) is plain code, not a model.
 - **One working brief, one implementation pull request.** On the staged path the brief is the spec: the outcome, the acceptance criteria, the boundaries the owner approves and the plan, in one document. The spec merges on green once its plan audit passes, and the build starts from `main`. Execution, the review and the fixes share one branch and one pull request. A merged spec records a decision; it does not make one: the build waits only for the open product decisions it lists.
+- **Edge cases.** Every spec, plan audit and implementation audit has an `## Edge cases` section on the four in `build`'s quality bar. Reading the code against the spec settles none of them: a test or a run does.
 
 | # | Stage | Who | Writes |
 |---|---|---|---|

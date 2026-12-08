@@ -14,6 +14,11 @@ The reviewer reads this file from `main`, never from the pull request being judg
 
 Contrast, overlap between controls, sizes, positions and how much shows through a panel are measured from the pixels at the 3 sizes of the device matrix. Judge by eye only what cannot be measured.
 
+## Edge cases and CI
+
+- Each audit's `## Edge cases` section has one line per case in `build`'s quality bar (leaving mid-request, slow or failed network, the smallest phone, WebKit): what ran, its evidence, PASS or FAIL. A case with no line, or checked only by reading the code, is Important. Where WebKit cannot run (a cloud container has none), the line names the CI job that ran it.
+- Before a PASS, the reviewer waits for every CI job at the commit it judges to end, reads the log of each one not green, and lists every job and its result in the audit. A PASS that skips a job counts for nothing.
+
 ## Standing rules
 
 - Every journey creates, reads, updates and deletes what a person can make in it, and the journey tests cover all four.
