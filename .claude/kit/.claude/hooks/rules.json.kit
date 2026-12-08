@@ -1,0 +1,29 @@
+{
+  "defaultBranch": "main",
+  "identity": { "mode": "enforce" },
+  "attribution": { "mode": "enforce" },
+  "forcePush": { "mode": "enforce" },
+  "defaultBranchPush": { "mode": "enforce" },
+  "mergeMethod": { "mode": "enforce" },
+  "bypassFlags": { "mode": "enforce" },
+  "prBody": { "mode": "enforce" },
+  "drafts": { "mode": "enforce" },
+  "openPrs": { "mode": "enforce" },
+  "prFlow": {
+    "mode": "enforce",
+    "reviewers": ["[OWNER GITHUB LOGIN]"],
+    "notesPaths": [
+      "docs/superpowers/progress.md",
+      "docs/superpowers/history.md",
+      "docs/superpowers/live/*.md",
+      "docs/superpowers/audits/*.md",
+      "docs/superpowers/flaky/*.md"
+    ]
+  },
+  "checked": { "mode": "observe" },
+  "liveState": { "mode": "observe" },
+  "flakyCap": { "mode": "observe", "featurePaths": ["src/**"] },
+  "pictures": { "mode": "observe", "paths": ["tests/golden/**"] },
+  "testsPass": { "mode": "observe" },
+  "hookError": { "mode": "enforce" }
+}

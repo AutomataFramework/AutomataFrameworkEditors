@@ -339,6 +339,28 @@ function bodyChecks(ctx, body, refuse) {
   if (ATTRIBUTION.some((re) => re.test(body))) refuse('attribution', 'Take the Claude co-author, Claude-Session or "Generated with" line out of the body.');
 }
 
+// The playable preview link line the preview job writes atop every body (KIT-p). Only a line that ends with the marker
+// counts, as the job itself reads it. Not on create: the job adds the line once the pull request is open.
+const hasLinkLine = (body, marker) => (body ?? '').split(/\r?\n/).some((line) => line.trimEnd().endsWith(marker));
+
+// Ready and merge: the body on GitHub has the line.
+function previewLinkCheck(ctx, body, refuse) {
+  const marker = ctx.cfg.previewLink?.marker;
+  if (marker && !hasLinkLine(body, marker))
+    refuse('previewLink', 'The pull request body has no playable preview link line yet. The preview job writes it: wait for its run. If the run failed, fix the preview and report it; never write the line by hand. If you pasted the preview link into the body yourself, remove it and push again, so the job can add its line.');
+}
+
+// A body edit: refused only when it drops a line the body on GitHub has now. An edit that keeps a line cannot drop one,
+// so GitHub is read only when the new body has none; when it cannot be read, the edit is refused.
+function previewLinkEdit(ctx, pr, repo, body, refuse) {
+  const marker = ctx.cfg.previewLink?.marker;
+  if (!marker || body === null || hasLinkLine(body, marker)) return;
+  const p = readPr(ctx.cwd, pr, repo);
+  if (p === null) return refuse('previewLink', 'Could not read the pull request (gh pr view and the REST API both failed), so the hooks cannot tell whether this edit drops its preview link line.');
+  if (hasLinkLine(p.body, marker))
+    refuse('previewLink', `This edit drops the playable preview link line (the line ending with ${marker}). Start from the body on GitHub now and leave that line as it is.`);
+}
+
 function createChecks(ctx, body, draft, repo, refuse) {
   bodyChecks(ctx, body, refuse);
   // "Private repos use no draft rule for lane 1" (release, Fast CI).
@@ -368,15 +390,22 @@ function gateChecks(ctx, pr, repo, merging, refuse) {
   const mainRef = git(cwd, 'rev-parse', '--verify', '-q', `origin/${main}`) ? `origin/${main}` : main;
   const listed = cfg.prFlow?.reviewers;
   const reviewers = (Array.isArray(listed) ? listed : []).filter((r) => typeof r === 'string' && r).map((r) => r.toLowerCase());
+  // The newest trusted verdict that still covers the head, or null; prFlow and planAudit read the same one.
+  const newestVerdict = () => [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))
+    .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\n')[0]) }))
+    .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1))
+    .find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef))?.m ?? null;
   if (laneOf(p.body) >= 2 && !reviewers.length) refuse('prFlow', 'rules.json names no trusted reviewer (prFlow.reviewers), so no verdict can count.');
   else if (laneOf(p.body) >= 2) {
-    const verdicts = [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))
-      .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\n')[0]) }))
-      .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1));
-    const newest = verdicts.find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef));
+    const newest = newestVerdict();
     if (!newest) refuse('prFlow', `Lane ${laneOf(p.body)} needs a PASS naming ${short}: have the same reviewer re-read ${short}.`);
-    else if (newest.m[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);
+    else if (newest[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);
   }
+  // A spec or plan goes ready or merges only on its plan audit's PASS, in every lane (KIT-a).
+  const plans = (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, cfg.planAudit?.paths));
+  if (plans.length && newestVerdict()?.[2] !== 'PASS')
+    refuse('planAudit', `This pull request changes a spec or plan (${plans.slice(0, 3).join(', ')}): it needs its plan audit's PASS naming ${short} before it goes ready or merges.`);
+  previewLinkCheck(ctx, p.body ?? '', refuse);
   if (git(cwd, 'cat-file', '-e', `${head}:${liveFile(p.headRefName)}`) !== null)
     refuse('liveState', `Delete ${liveFile(p.headRefName)} in the last commit before the review or the merge.`);
   const pictures = (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, cfg.pictures?.paths));
@@ -498,7 +527,7 @@ function bashChecks(ctx, command, refuse) {
       const file = values(args, '-F', '--body-file').at(-1);
       const body = values(args, '-b', '--body').at(-1) ?? (file === undefined ? null : file === '-' ? heredoc : readText(resolve(at, file)));
       if (sub === 'create') createChecks(here, body, has(args, '--draft') || shortFlag(args, 'd'), repo, refuse);
-      if (sub === 'edit' && body !== null) bodyChecks(here, body, refuse);
+      if (sub === 'edit' && body !== null) { bodyChecks(here, body, refuse); previewLinkEdit(here, pr, repo, body, refuse); }
       if (sub === 'ready' && !has(args, '--undo')) gateChecks(here, pr, repo, false, refuse);
       if (sub === 'merge' && !has(args, '--disable-auto')) {
         if (!(has(args, '--merge') || shortFlag(args, 'm')) || has(args, '--squash', '--rebase') || shortFlag(args, 's') || shortFlag(args, 'r'))
@@ -517,6 +546,9 @@ const API_VALUE_FLAGS = /^(-[XfFHqtp]|--method|--field|--raw-field|--header|--in
 const GATED_MUTATIONS = /\b(mergePullRequest|enablePullRequestAutoMerge|markPullRequestReadyForReview)\b/;
 const PR_MUTATIONS = /\b(createPullRequest|updatePullRequest|createRef|updateRef|deleteRef)\b/;
 const GATED_REST = /^(?:repos\/)?([^/]+)\/([^/]+)\/pulls\/(\d+)\/(merge|ccr\/auto_merge|ccr\/ready_for_review)$/;
+// Four plain pull request steps that hosts refusing GraphQL can take only over REST: back to draft, mark a review note
+// done, ask for a review, answer a review note. POST or PUT only (owner card D2, 2026-12-08 15:35 UTC).
+const PLAIN_PR_WRITES = /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/(ccr\/convert_to_draft|ccr\/comments\/\d+\/resolve|requested_reviewers|comments\/\d+\/replies)$/;
 const CREATE_FIELDS = ['title', 'head', 'head_repo', 'base', 'body', 'draft', 'maintainer_can_modify'];
 // The only fields a session may change on its own open pull request over REST (the owner's card, 2026-12-04 15:39 UTC).
 const EDIT_FIELDS = ['title', 'body'];
@@ -634,6 +666,8 @@ function apiChecks(ctx, cwd, inRepo, ghRepo, given, givenDynamic, stdin, refuse)
   }
   if (!gated) {
     if (!inRepo) return;
+    // With fields and no -X, gh sends a POST; a method the hooks cannot read stays refused.
+    if (PLAIN_PR_WRITES.test(path) && !methodDyn && ['POST', 'PUT'].includes(method ?? 'POST')) return;
     if (/(^|\/)(pulls|merges|git\/refs)(\/|$)/.test(path)) refuse('bypassFlags', AROUND);
     return;
   }
@@ -657,7 +691,7 @@ function mcpChecks(ctx, tool, input, refuse) {
   }
   if (name === 'create_pull_request') createChecks(ctx, input.body ?? null, input.draft === true, repo, refuse);
   if (name === 'update_pull_request') {
-    if (input.body !== undefined) bodyChecks(ctx, input.body, refuse);
+    if (input.body !== undefined) { bodyChecks(ctx, input.body, refuse); previewLinkEdit(ctx, input.pullNumber, repo, input.body, refuse); }
     if (input.draft === false) gateChecks(ctx, input.pullNumber, repo, false, refuse);
   }
   if (name === 'merge_pull_request' || name === 'enable_pr_auto_merge') {
@@ -758,12 +792,12 @@ export function judge(input, judged = null) {
 
 function checkSetup(root) {
   const blanks = [];
-  for (const file of ['CLAUDE.md', '.claude/hooks/rules.json'])
+  for (const file of ['CLAUDE.md', '.claude/hooks/rules.json', '.claude/settings.json'])
     for (const m of (readText(join(root, file)) ?? '').matchAll(/\[[A-Z][A-Z0-9 _-]{2,}\]/g)) blanks.push(`${file}: ${m[0]}`);
   const hooks = JSON.parse(readText(join(root, '.claude/settings.json')) ?? '{}').hooks ?? {};
   for (const event of ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'])
     if (!JSON.stringify(hooks[event] ?? []).includes('.claude/hooks/rules.mjs')) blanks.push(`.claude/settings.json: no ${event} hook runs rules.mjs`);
-  console.log(blanks.length ? `Left to fill:\n- ${blanks.join('\n- ')}` : 'No blank left.');
+  console.log(blanks.length ? `Left to fill:\n- ${[...new Set(blanks)].join('\n- ')}` : 'No blank left.');
   return blanks.length ? 1 : 0;
 }
 
