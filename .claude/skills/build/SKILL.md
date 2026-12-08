@@ -14,6 +14,7 @@ The least every brief's acceptance criteria cover, where they apply:
 - Where there are users, users cannot access data outside their permissions.
 - The supported browsers named in the brief pass.
 - The performance budgets in the brief (load time, delay after a tap or a key) hold, measured.
+- **Edge cases**, each as a result a test or a person can observe, or one line on why it cannot happen: the person leaves mid-request (goes back, closes or hides the page while something loads or saves); a slow or failed network (slow, offline, an error, no answer); the smallest phone in the device matrix; and Safari's engine (WebKit).
 - Browser device profiles emulate a screen size, a user agent and touch: that is emulation evidence, not proof of how a physical phone performs. A budget for a device is measured on that device.
 
 ## How code is written

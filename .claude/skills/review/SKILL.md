@@ -15,6 +15,7 @@ Reviews find problems and change nothing but their own audit file. The implement
 - **Tags.** Each finding is **Important** (it breaks a criterion, a standing rule or a test), **Nit** (noted in the pull request and fixed when that file is next touched) or **Pre-existing** (a bug that was there before, queued and built without asking). Only Important blocks.
 - A changed or deleted test, golden or `verify` step is named in the body with why; read those first.
 - **The same reviewer rechecks.** After the fixes, the builder messages the same reviewer, which reads only the fix diff and posts a new verdict line. A clean merge of `main` keeps the PASS. After three failing rounds on one finding the coordinator reassesses.
+- **Edge cases and CI** are checked as `REVIEW.md` says, before any PASS.
 - Files: `docs/superpowers/audits/<date>-<topic>-<cycle>-plan-audit.md` and `...-implementation-audit.md`; `<cycle>` counts rounds, so two audits never share a name. Plan audits and the lane 3 review start with this prompt:
 
 Audit all of your work for completeness, consistency, cohesion, and harmony, both within itself and relative to the spec and relative to the codebase. Assume nothing. Verify everything. Investigate any incomplete implementations or incomplete integrations. Do your best work.
