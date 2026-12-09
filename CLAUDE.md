@@ -7,7 +7,7 @@ This codebase is yours to keep building on. How it is built is your call, inside
 ## Stack and checks
 
 - Stack: the Automata stack (owner, 2026-12-01), listed in the `this-repo` skill.
-- Install: `pnpm install --frozen-lockfile`. Lint: `pnpm lint`. Typecheck: `bun check`. Tests: `bun test`. Build: `none yet`.
+- Install: `pnpm install --frozen-lockfile`. Lint: `pnpm lint`. Typecheck: `bun check`. Tests: `none yet`. Build: `none yet`.
 - The first session in a repo runs the setup check in `release` first, before it builds anything.
 - Skills in `.claude/skills/`, loaded before that kind of work: `review`, `release` (pull requests, merging, where work and tests run), `build` (criteria and code), `visual-check` (screens), `verify` (run the app like a person), `staged-path`, `owner-updates`, `gauntlet` (a new slice).
 - The reviewer also reads `REVIEW.md`. A repo's own layout, CI and rules go in its `this-repo` skill, not here.
