@@ -618,6 +618,168 @@ describe('cloud sessions: GraphQL is closed, so the hooks read GitHub over REST'
   });
 });
 
+describe('verdicts from audit files: line 1 of an audit file the pull request changes', () => {
+  const AUDIT = 'docs/superpowers/audits/x-implementation-audit.md';
+  const s = (sha: string) => sha.slice(0, 7);
+  // Commits an audit file whose line 1 is `line1` (round n below it, so each commit changes it), with the committer time
+  // and author given.
+  let round = 0;
+  const audit = (line1: string, { path = AUDIT, date, as }: { path?: string; date?: string; as?: [string, string] } = {}) => {
+    write(path, `${line1}\n\nTask: review, round ${++round}\n`); g('add', '-A');
+    const env = { ...process.env, ...(date ? { GIT_COMMITTER_DATE: date } : {}), ...(as ? { GIT_AUTHOR_NAME: as[0], GIT_AUTHOR_EMAIL: as[1] } : {}) };
+    execFileSync('git', ['commit', '-q', '-m', 'Audit\n\nChecked: none (test)'], { cwd: repo, env, stdio: 'ignore' });
+    return g('rev-parse', 'HEAD');
+  };
+  type Note = [body: string, at: string];
+  // gh pr view's shape, from a branch of this repo unless `extra` says otherwise.
+  const view = (head: string, files: string[], comments: Note[] = [], extra: object = {}) => ({
+    'pr view': { number: 5, headRefName: 'feature', headRefOid: head, body: GOOD_BODY, reviews: [], files: files.map((path) => ({ path })),
+      comments: comments.map(([body, createdAt]) => ({ body, createdAt, ...BY_ANN })), isCrossRepository: false, ...extra },
+  });
+  // The REST shape: the head's repository is this one unless `headRepo` says otherwise (null: a deleted fork).
+  const rest = (head: string, files: string[], comments: Note[] = [], headRepo: string | null = 'o/r') => ({
+    'api repos/o/r/pulls/5': { number: 5, head: { ref: 'feature', sha: head, ...(headRepo ? { repo: { full_name: headRepo } } : {}) }, base: { repo: { full_name: 'o/r' } }, body: GOOD_BODY },
+    'api --paginate --slurp repos/o/r/issues/5/comments': [comments.map(([body, created_at]) => ({ body, created_at, ...BY_ANN_REST }))],
+    'api --paginate --slurp repos/o/r/pulls/5/reviews': [[]],
+    'api --paginate --slurp repos/o/r/pulls/5/files': [files.map((filename) => ({ filename }))],
+  });
+  const ready = (gh: object) => refused(bash('gh pr ready 5', gh as Record<string, unknown>));
+  const merge = (gh: object) => refused(bash('gh pr merge 5 --merge', gh as Record<string, unknown>));
+
+  test('1: no comments, an audit file it adds with line 1 a PASS on the head: ready and merge go through', () => {
+    const a = commit('src/a.ts', 'a');
+    const c = audit(`${s(a)} PASS`);
+    for (const gh of [view(c, ['src/a.ts', AUDIT]), rest(c, ['src/a.ts', AUDIT])]) expect([ready(gh), merge(gh)]).toEqual([false, false]);
+    expect(refused(bash('gh api -X PUT repos/o/r/pulls/5/ccr/auto_merge -f merge_method=merge', rest(c, ['src/a.ts', AUDIT])))).toBe(false);
+  });
+  test('2: a code commit after the audit is refused, naming the head', () => {
+    const a = commit('src/a.ts', 'a');
+    audit(`${s(a)} PASS`);
+    const code = commit('src/b.ts', 'b');
+    const r = bash('gh pr ready 5', view(code, ['src/a.ts', 'src/b.ts', AUDIT]));
+    expect([refused(r), r.text.includes(s(code)), r.text.includes('audit file')]).toEqual([true, true, true]);
+  });
+  test('3: an audit-only commit or a clean merge of main after the audit is let through', () => {
+    const a = commit('src/a.ts', 'a');
+    audit(`${s(a)} PASS`);
+    const more = commit(AUDIT, `${s(a)} PASS\n\nTask: review\nMore notes\n`);
+    expect(ready(view(more, ['src/a.ts', AUDIT]))).toBe(false);
+    g('checkout', '-q', 'main'); commit('main.txt', 'm'); g('push', '-q', 'origin', 'main'); g('checkout', '-q', 'feature');
+    g('merge', '-q', '--no-edit', 'main');
+    expect(ready(view(g('rev-parse', 'HEAD'), ['src/a.ts', AUDIT]))).toBe(false);
+  });
+  test('4: FAIL at A, fix at B, line 1 rewritten to a PASS on B in C: refused at B, let through at C', () => {
+    const a = commit('src/a.ts', 'a');
+    audit(`${s(a)} FAIL: 1 important`);
+    const b = commit('src/a.ts', 'fixed');
+    expect(ready(view(b, ['src/a.ts', AUDIT]))).toBe(true);
+    const c = audit(`${s(b)} PASS`);
+    expect(ready(view(c, ['src/a.ts', AUDIT]))).toBe(false);
+  });
+  test('5: each source gives its newest covering verdict; a FAIL in either refuses, a PASS in either is needed', () => {
+    const a = commit('src/a.ts', 'a');
+    const files = ['src/a.ts', AUDIT];
+    // A file FAIL with a newer comment PASS.
+    const fail = audit(`${s(a)} FAIL: 1 important`, { date: '2026-01-01T00:00:00Z' });
+    expect(ready(view(fail, files, [[`${s(a)} PASS`, '2026-06-01T00:00:00Z']]))).toBe(true);
+    // A comment FAIL with a newer-dated file PASS, and with a file PASS dated a year ahead.
+    const pass = audit(`${s(a)} PASS`, { date: '2026-06-01T00:00:00Z' });
+    expect(ready(view(pass, files, [[`${s(a)} FAIL: 1 important`, '2026-01-01T00:00:00Z']]))).toBe(true);
+    const ahead = audit(`${s(a)} PASS`, { date: '2027-12-15T00:00:00Z' });
+    expect(ready(view(ahead, files, [[`${s(a)} FAIL: 1 important`, '2026-12-15T00:00:00Z']]))).toBe(true);
+    // A file PASS with an older comment PASS, and with no comment.
+    expect(ready(view(ahead, files, [[`${s(a)} PASS`, '2026-01-01T00:00:00Z']]))).toBe(false);
+    expect(ready(view(ahead, files))).toBe(false);
+  });
+  test('5 (P8): two audit files sort on the time each names, offsets read, FAIL first on a tie', () => {
+    const a = commit('src/a.ts', 'a');
+    const Y = 'docs/superpowers/audits/y-implementation-audit.md';
+    const files = ['src/a.ts', AUDIT, Y];
+    audit(`${s(a)} FAIL: 1 important`, { date: '2026-12-15T12:00:00-06:00' });
+    expect(ready(view(audit(`${s(a)} PASS`, { path: Y, date: '2026-12-15T18:30:00Z' }), files))).toBe(false);
+    // 13:00-06:00 is 19:00Z, after 18:30Z, though it sorts first as text.
+    audit(`${s(a)} FAIL: 1 important`, { date: '2026-12-15T13:00:00-06:00' });
+    expect(ready(view(g('rev-parse', 'HEAD'), files))).toBe(true);
+    // An equal time: the FAIL wins, whichever file the pull request lists first.
+    audit(`${s(a)} PASS`, { date: '2026-12-15T20:00:00Z' });
+    audit(`${s(a)} FAIL: 1 important`, { path: Y, date: '2026-12-15T14:00:00-06:00' });
+    expect(ready(view(g('rev-parse', 'HEAD'), files))).toBe(true);
+  });
+  test('6: an audit file on main counts for nothing, listed or not', () => {
+    g('checkout', '-q', 'main');
+    const m = commit('src/a.ts', 'a');
+    audit(`${s(m)} PASS`);
+    g('push', '-q', 'origin', 'main'); g('checkout', '-q', 'feature'); g('merge', '-q', '--ff-only', 'main');
+    const head = commit('docs/superpowers/progress.md', 'p');
+    expect(ready(view(head, ['docs/superpowers/progress.md']))).toBe(true);
+    expect(ready(view(head, ['docs/superpowers/progress.md', AUDIT]))).toBe(true);
+  });
+  test('7: a pull request from a fork, or one that cannot say, reads no audit file', () => {
+    const a = commit('src/a.ts', 'a');
+    const c = audit(`${s(a)} PASS`);
+    const files = ['src/a.ts', AUDIT];
+    expect(ready(view(c, files, [], { isCrossRepository: true }))).toBe(true);
+    expect(ready(view(c, files, [], { isCrossRepository: undefined }))).toBe(true);
+    expect(ready(rest(c, files, [], null))).toBe(true);
+    expect(ready(rest(c, files, [], 'stranger/r'))).toBe(true);
+  });
+  test('8: an audit file whose last change is by another author counts for nothing', () => {
+    const a = commit('src/a.ts', 'a');
+    const files = ['src/a.ts', AUDIT];
+    expect(ready(view(audit(`${s(a)} PASS`, { as: ['Bob', 'bob@example.com'] }), files))).toBe(true);
+    expect(ready(view(audit(`${s(a)} PASS`, { as: ['Ann', 'bob@example.com'] }), files))).toBe(true);
+  });
+  test('9: a file outside verdictPaths, a verdict on line 2 and a deleted audit file count for nothing', () => {
+    const a = commit('src/a.ts', 'a');
+    expect(ready(view(audit(`# Audit\n${s(a)} PASS`), ['src/a.ts', AUDIT]))).toBe(true);
+    audit(`${s(a)} PASS`); g('rm', '-q', AUDIT); g('commit', '-q', '-m', 'Remove\n\nChecked: none (test)');
+    expect(ready(view(g('rev-parse', 'HEAD'), ['src/a.ts', AUDIT]))).toBe(true);
+    expect(ready(view(audit(`${s(a)} PASS`, { path: 'docs/notes/x.md' }), ['src/a.ts', AUDIT, 'docs/notes/x.md']))).toBe(true);
+  });
+  test('I1: other audit files, a verdict riding in with code, and a merge commit as the last change count for nothing', () => {
+    const a = commit('src/a.ts', 'a');
+    const G = 'docs/superpowers/audits/x-gauntlet.md';
+    expect(ready(view(audit(`${s(a)} PASS`, { path: G }), ['src/a.ts', G]))).toBe(true);
+    // One commit that changes code and the audit file, its verdict naming its parent.
+    const parent = g('rev-parse', 'HEAD');
+    write('src/b.ts', 'b');
+    const mixed = audit(`${s(parent)} PASS`);
+    expect(ready(view(mixed, ['src/a.ts', 'src/b.ts', G, AUDIT]))).toBe(true);
+    // A verdict riding in with another notes file: covers() lets it through, so only the audit-only guard refuses.
+    const base = g('rev-parse', 'HEAD');
+    write('docs/superpowers/progress.md', 'p');
+    expect(ready(view(audit(`${s(base)} PASS`), ['src/a.ts', 'src/b.ts', G, AUDIT, 'docs/superpowers/progress.md']))).toBe(true);
+    // A merge commit that itself changes the audit file.
+    g('checkout', '-q', '-b', 'side'); const side = audit(`${s(mixed)} FAIL: 1 important`);
+    g('checkout', '-q', 'feature'); commit('docs/superpowers/progress.md', 'p2');
+    g('merge', '-q', '--no-ff', '--no-commit', side); write(AUDIT, `${s(mixed)} PASS\n`); g('add', '-A');
+    g('commit', '-q', '-m', 'Merge side\n\nChecked: none (test)');
+    expect(ready(view(g('rev-parse', 'HEAD'), ['src/a.ts', 'src/b.ts', G, AUDIT, 'docs/superpowers/progress.md']))).toBe(true);
+  });
+  test('I1: a clean merge of main that brings line 1 from main counts for nothing', () => {
+    // The merge commit is the file's last change and covers() passes a clean merge, so only the merge guard refuses.
+    const body = '\n\n1\n2\n3\n4\n5\n6\n7\n8\n';
+    g('checkout', '-q', 'main'); commit(AUDIT, `# old${body}end\n`);
+    g('push', '-q', 'origin', 'main'); g('checkout', '-q', 'feature'); g('merge', '-q', '--ff-only', 'main');
+    const a = commit('src/a.ts', 'a');
+    commit(AUDIT, `# old${body}end, changed on the branch\n`);
+    g('checkout', '-q', 'main'); commit(AUDIT, `${s(a)} PASS${body}end\n`);
+    g('push', '-q', 'origin', 'main'); g('checkout', '-q', 'feature'); g('merge', '-q', '--no-edit', 'main');
+    expect(ready(view(g('rev-parse', 'HEAD'), ['src/a.ts', AUDIT]))).toBe(true);
+  });
+  test('10: planAudit reads the plan audit file at the head, with no comment', () => {
+    const PLAN = 'docs/superpowers/audits/x-1-plan-audit.md';
+    const spec = commit('docs/superpowers/specs/x.md', 'spec');
+    const files = ['docs/superpowers/specs/x.md', PLAN];
+    const lane1 = { body: GOOD_BODY.replace('## Lane\n2', '## Lane\n1') };
+    const pass = audit(`${s(spec)} PASS`, { path: PLAN });
+    for (const gh of [view(pass, files), view(pass, files, [], lane1)]) expect([ready(gh), merge(gh)]).toEqual([false, false]);
+    const fail = audit(`${s(spec)} FAIL: 1 important`, { path: PLAN });
+    const r = bash('gh pr ready 5', view(fail, files, [], lane1));
+    expect([refused(r), r.text.includes('planAudit')]).toEqual([true, true]);
+  });
+});
+
 describe('trusted reviewers: only a listed login that belongs to the repo gives a verdict', () => {
   type Note = { body: string; login: string; as?: string };
   const graphql = (head: string, notes: Note[]) => ({

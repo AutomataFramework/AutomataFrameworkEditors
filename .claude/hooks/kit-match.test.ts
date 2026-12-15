@@ -116,4 +116,12 @@ describe('kit match fails by itself', () => {
     expect(rulesProblems(kit, { a: { mode: 'enforce' }, b: { mode: 'enforce', reviewers: ['ann'] }, c: { mode: 'off' } }, { fills: ['b.reviewers'], extraKeys: ['c'], watching: [{ check: 'c', mode: 'off', reason: 'x' }] })).toEqual([]);
     expect(rulesProblems(kit, { a: { mode: 'enforce' }, b: { mode: 'enforce', reviewers: ['ann'] } }, { fills: ['b.reviewers', 'b.gone'], extraKeys: ['z'] })).toHaveLength(2);
   });
+
+  test('rules.json: an extra key may be a dotted path; unlisted it is a problem, and a listed one that matches nothing too (P7)', () => {
+    const kit = { a: { mode: 'enforce', paths: ['x'] } };
+    const repo = { a: { mode: 'enforce', paths: ['x'], more: ['y'] } };
+    expect(rulesProblems(kit, repo, { extraKeys: ['a.more'] })).toEqual([]);
+    expect(rulesProblems(kit, repo)).toEqual(['.claude/hooks/rules.json: a.more is not in the kit and not listed']);
+    expect(rulesProblems(kit, kit, { extraKeys: ['a.more'] })).toEqual(['.claude/hooks/rules.json: listed extra key a.more matches nothing']);
+  });
 });

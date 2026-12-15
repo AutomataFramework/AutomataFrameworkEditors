@@ -249,7 +249,7 @@ const byRest = (c) => ({ body: c.body, author: { login: c.user?.login }, authorA
 
 // The fields gateChecks reads, from gh pr view or else over REST, in gh pr view's shape; null when neither can read it.
 export function readPr(cwd, pr, repo) {
-  const out = sh('gh', ['pr', 'view', ...(pr ? [String(pr)] : []), ...(repo ? ['-R', repo] : []), '--json', 'number,headRefName,headRefOid,body,comments,reviews,files'], cwd);
+  const out = sh('gh', ['pr', 'view', ...(pr ? [String(pr)] : []), ...(repo ? ['-R', repo] : []), '--json', 'number,headRefName,headRefOid,body,comments,reviews,files,isCrossRepository'], cwd);
   if (out !== null) return JSON.parse(out);
   const slug = slugOf(cwd, repo, pr);
   if (!slug) return null;
@@ -270,6 +270,8 @@ export function readPr(cwd, pr, repo) {
     comments: comments.map((c) => ({ ...byRest(c), createdAt: c.created_at })),
     reviews: reviews.map((r) => ({ ...byRest(r), submittedAt: r.submitted_at })),
     files: files.map((f) => ({ path: f.filename })),
+    // A fork, or a head repository that is gone, is cross-repository; only this repo's own branch is not.
+    isCrossRepository: !sameSlug(p.head.repo?.full_name, p.base?.repo?.full_name),
   };
 }
 
@@ -380,6 +382,23 @@ function createChecks(ctx, body, draft, repo, refuse) {
 const MEMBERS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const trusted = (c, reviewers) => reviewers.includes((c.author?.login ?? '').toLowerCase()) && MEMBERS.includes(c.authorAssociation);
 
+// Line 1 of each audit file the pull request changes, read at the head. It counts only on a branch of this repo, when
+// the file's last commit on the branch is by the CLAUDE.md author and changes nothing but audit files; its time is that
+// commit's, which its writer picks, so it is never compared with a comment's.
+function fileVerdicts(ctx, p, head, mainRef) {
+  const { cwd, cfg, rules } = ctx;
+  const paths = cfg.prFlow?.verdictPaths;
+  if (p.isCrossRepository !== false || !rules.author) return [];
+  return (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, paths)).flatMap((path) => {
+    const [sha, name, email, at] = git(cwd, 'log', '-1', '--format=%H%n%an%n%ae%n%cI', `${mainRef}..${head}`, '--', path)?.split('\n') ?? [];
+    const changed = sha ? lines(git(cwd, 'diff-tree', '--no-commit-id', '--name-only', '-r', sha)) : [];
+    const text = git(cwd, 'show', `${head}:${path}`);
+    const counts = name === rules.author.name && email?.toLowerCase() === rules.author.email.toLowerCase() && at && text !== null
+      && changed.length > 0 && changed.every((f) => matchesAny(f, paths));
+    return counts ? [{ at: Date.parse(at), line: text.split('\n')[0] }] : [];
+  });
+}
+
 // Marking ready, merging and auto-merge: the review on the head, the live file gone, and every changed picture approved.
 function gateChecks(ctx, pr, repo, merging, refuse) {
   const { cwd, cfg, main } = ctx;
@@ -390,16 +409,24 @@ function gateChecks(ctx, pr, repo, merging, refuse) {
   const mainRef = git(cwd, 'rev-parse', '--verify', '-q', `origin/${main}`) ? `origin/${main}` : main;
   const listed = cfg.prFlow?.reviewers;
   const reviewers = (Array.isArray(listed) ? listed : []).filter((r) => typeof r === 'string' && r).map((r) => r.toLowerCase());
-  // The newest trusted verdict that still covers the head, or null; prFlow and planAudit read the same one.
-  const newestVerdict = () => [...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))
-    .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\n')[0]) }))
-    .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1))
-    .find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef))?.m ?? null;
+  // Each source gives its own newest verdict that covers the head: the comments on GitHub's clock, the audit files on
+  // their commits' (FAIL first on a tie). The verdict is a FAIL when either is, else a PASS when either is, else null;
+  // prFlow and planAudit read the same one.
+  const covering = (list) => list.find((v) => covers(cwd, v.m[1], head, cfg.prFlow?.notesPaths, mainRef));
+  const newestVerdict = () => {
+    const fromComments = covering([...(p.comments ?? []), ...(p.reviews ?? [])].filter((c) => trusted(c, reviewers))
+      .map((c) => ({ at: c.createdAt ?? c.submittedAt ?? '', m: VERDICT.exec((c.body ?? '').split('\n')[0]) }))
+      .filter((v) => v.m).sort((a, b) => (a.at < b.at ? 1 : -1)));
+    const fromFiles = covering(fileVerdicts(ctx, p, head, mainRef).map((v) => ({ at: v.at, m: VERDICT.exec(v.line) }))
+      .filter((v) => v.m).sort((a, b) => b.at - a.at || Number(b.m[2] === 'FAIL') - Number(a.m[2] === 'FAIL')));
+    const found = [fromComments, fromFiles].filter(Boolean);
+    return (found.find((v) => v.m[2] !== 'PASS') ?? found[0])?.m ?? null;
+  };
   if (laneOf(p.body) >= 2 && !reviewers.length) refuse('prFlow', 'rules.json names no trusted reviewer (prFlow.reviewers), so no verdict can count.');
   else if (laneOf(p.body) >= 2) {
     const newest = newestVerdict();
-    if (!newest) refuse('prFlow', `Lane ${laneOf(p.body)} needs a PASS naming ${short}: have the same reviewer re-read ${short}.`);
-    else if (newest[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short} is FAIL: fix the findings and have the same reviewer re-read the new head.`);
+    if (!newest) refuse('prFlow', `Lane ${laneOf(p.body)} needs a PASS naming ${short} in an audit file this pull request changes, or a comment: have the same reviewer re-read ${short}.`);
+    else if (newest[2] !== 'PASS') refuse('prFlow', `The newest verdict on ${short}, in an audit file or a comment, is FAIL: fix the findings and have the same reviewer re-read the new head.`);
   }
   // A spec or plan goes ready or merges only on its plan audit's PASS, in every lane (KIT-a).
   const plans = (p.files ?? []).map((f) => f.path).filter((f) => matchesAny(f, cfg.planAudit?.paths));
