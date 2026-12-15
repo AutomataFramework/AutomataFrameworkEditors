@@ -17,7 +17,7 @@ description: Use when work is uncertain, waits on a decision or other work, or i
 | 1 | Spec | A spec session the coordinator starts, with the owner (superpowers brainstorming); a plan session adds the plan when the approach is not obvious (superpowers writing-plans) | `docs/superpowers/specs/<date>-<topic>-design.md` |
 | 2 | Plan audit | A fresh audit session, `review` skill, for every plan; the same auditor rechecks what changed | `docs/superpowers/audits/<date>-<topic>-<cycle>-plan-audit.md` |
 | 3 | Execution | The implementer: one work session (superpowers executing-plans) | the code |
-| 4 | Review | One fresh reviewer, `review` skill (lane 2 and 3) | its verdict line, and for lane 3 `docs/superpowers/audits/<date>-<topic>-<cycle>-implementation-audit.md` |
+| 4 | Review | One fresh reviewer, `review` skill (lane 2 and 3) | `docs/superpowers/audits/<date>-<topic>-<cycle>-implementation-audit.md`, its verdict on line 1 |
 | 5 | Fixes | The implementer, in the same session; the same reviewer rechecks | the code |
 | 6 | Owner's review | The owner approves the finished result | notes for the next spec |
 

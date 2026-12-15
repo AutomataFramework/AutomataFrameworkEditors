@@ -38,6 +38,10 @@
       "docs/superpowers/live/*.md",
       "docs/superpowers/audits/*.md",
       "docs/superpowers/flaky/*.md"
+    ],
+    "verdictPaths": [
+      "docs/superpowers/audits/*-plan-audit.md",
+      "docs/superpowers/audits/*-implementation-audit.md"
     ]
   },
   "checked": {

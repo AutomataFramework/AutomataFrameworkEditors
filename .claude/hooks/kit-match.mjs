@@ -116,13 +116,15 @@ export function rulesProblems(kit, repo, { fills = [], extraKeys = [], watching 
     for (const key of Object.keys(r)) {
       if (key in k) continue;
       const at = path ? `${path}.${key}` : key;
-      if (path || !extraKeys.includes(key)) { out.push(`${file}: ${at} is not in the kit and not listed`); continue; }
+      if (!extraKeys.includes(at)) { out.push(`${file}: ${at} is not in the kit and not listed`); continue; }
       if (isObject(r[key]) && 'mode' in r[key] && r[key].mode !== modeOf(key)) out.push(`${file}: ${key} is on ${r[key].mode}, not ${modeOf(key)}`);
     }
   };
   walk(kit, repo, '');
   for (const f of fills) if (!usedFills.has(f)) out.push(`${file}: listed fill ${f} matches nothing`);
-  for (const key of extraKeys) if (key in kit || !(key in repo)) out.push(`${file}: listed extra key ${key} matches nothing`);
+  // An extra key may be a dotted path (prFlow.verdictPaths): it must be in the repo and not in the kit.
+  const has = (object, at) => at.split('.').reduce((o, k) => (isObject(o) && k in o ? o[k] : undefined), object) !== undefined;
+  for (const key of extraKeys) if (has(kit, key) || !has(repo, key)) out.push(`${file}: listed extra key ${key} matches nothing`);
   for (const w of watching) if (!(w.check in repo)) out.push(`${file}: watched check ${w.check} is not there`);
   return out;
 }
