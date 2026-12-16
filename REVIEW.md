@@ -24,7 +24,7 @@ Contrast, overlap between controls, sizes, positions and how much shows through 
 - Every journey creates, reads, updates and deletes what a person can make in it, and the journey tests cover all four.
 - The drunk-grandma test: plain words, one main action per screen, big obvious buttons, no jargon.
 - No two controls overlap, on any screen, at any size in the device matrix.
-- A changed picture has the owner's approval (`visual-check`).
+- A changed picture, shot beside its approved mockup board by board, differs only where the owner OK'd (`visual-check`).
 - Everything works with the keyboard alone, and focus is always visible; a focus outline shows only for keyboard focus.
 - Every game default holds: touch first, then gamepad, then keyboard and mouse, with the Mac trackpad first class; English and Spanish; 30 fps minimum, 60 target; accessibility first; content is plain editable files, no lock-in. Editors read and write the framework's file formats, never their own.
 
