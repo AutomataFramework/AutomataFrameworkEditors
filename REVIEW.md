@@ -25,6 +25,7 @@ Contrast, overlap between controls, sizes, positions and how much shows through 
 - The drunk-grandma test: plain words, one main action per screen, big obvious buttons, no jargon.
 - No two controls overlap, on any screen, at any size in the device matrix.
 - A changed picture has the owner's approval (`visual-check`).
+- In every review, critic's check and design round, a changed screen is shot beside its approved mockup, board by board, at the mockup's size and state; any difference in layout, placement, look or words that the owner has not approved in writing is Important until fixed or approved (step 10c's touch buttons, owner card 2026-12-16 18:22 UTC).
 - Everything works with the keyboard alone, and focus is always visible; a focus outline shows only for keyboard focus.
 - Every game default holds: touch first, then gamepad, then keyboard and mouse, with the Mac trackpad first class; English and Spanish; 30 fps minimum, 60 target; accessibility first; content is plain editable files, no lock-in. Editors read and write the framework's file formats, never their own.
 

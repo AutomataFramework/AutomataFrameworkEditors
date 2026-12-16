@@ -418,6 +418,13 @@
       "extraKeys": [
         "prFlow.verdictPaths"
       ]
+    },
+    {
+      "file": "REVIEW.md",
+      "reason": "Mockup differences block a merge (owner card \"Should any difference from an approved mockup block a merge?\": \"Yes, always block\", 2026-12-16 18:22 UTC; step 10c's touch buttons). Kit issue: goes upstream to mcthaydt/claude-md-kit",
+      "adds": [
+        "- In every review, critic's check and design round, a changed screen is shot beside its approved mockup, board by board, at the mockup's size and state; any difference in layout, placement, look or words that the owner has not approved in writing is Important until fixed or approved (step 10c's touch buttons, owner card 2026-12-16 18:22 UTC)."
+      ]
     }
   ],
   "watching": [
