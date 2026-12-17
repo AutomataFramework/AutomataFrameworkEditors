@@ -1,1 +1,3 @@
-Follow [AGENTS.md](AGENTS.md) for working rules and checks. Use [REVIEW.md](REVIEW.md) when reviewing.
+# Claude Code
+
+Read AGENTS.md at the repository root before starting work and follow it throughout. Follow [REVIEW.md](REVIEW.md) for reviews.
