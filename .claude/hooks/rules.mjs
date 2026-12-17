@@ -55,7 +55,7 @@ function gitCommand(words, cwd, env, read) {
       const target = ref
         .split(':')
         .at(-1)
-        .replace(/^refs\/heads\//, '')
+        .replace(/^(?:refs\/)?heads\//, '')
       const branch = target === 'HEAD' ? git('branch', '--show-current') : target
       requireSafe(
         branch && branch !== 'main' && !ref.startsWith('+') && !ref.startsWith(':') && !ref.includes('*'),
@@ -97,12 +97,12 @@ function gitCommand(words, cwd, env, read) {
   requireSafe(/^Checked: \S/m.test(message), 'Supply the commit message with a Checked: trailer.')
 }
 
-function github(words, cwd, read) {
+function github(words, cwd, read, dynamic) {
   const group = words.shift()
   requireSafe(!group?.startsWith('-'), 'Place gh flags after the subcommand.')
   if (group === 'api') {
     // Keep reads and routine comments available. Route ref, PR and merge writes through checked commands.
-    const api = expandShort(words, [], {
+    const api = expandShort(words, dynamic.slice(2), {
       bools: 'ih',
       takes: 'fFXHqtp',
       longTakes: [
@@ -124,6 +124,7 @@ function github(words, cwd, read) {
     const path = decodeURIComponent(endpoint.split(/[?#]/)[0]).replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase()
     const methods = api.values.filter((i) => ['-X', '--method'].includes(api.words[i - 1])).map((i) => api.words[i])
     methods.push(...flags.filter((f) => f.startsWith('--method=')).map((f) => f.slice('--method='.length)))
+    requireSafe(methods.length <= 1, 'Use one API method.')
     const writes = methods.length
       ? methods.some((m) => m !== 'GET')
       : flags.some((f) => /^(-[Ff]|--(field|raw-field|input))(=|$)/.test(f))
@@ -131,6 +132,20 @@ function github(words, cwd, read) {
       !flags.some((f) => /^-H$|^--header(=|$)/.test(f)) || !api.words.some((w) => /method-override/i.test(w)),
       'Do not override API methods.',
     )
+    // Only a quoted path component can vary on a REST read. An expanded flag could turn a read into a write.
+    requireSafe(api.dynamic.every((kind, index) => !kind ||
+      (!writes && kind === true && index === api.words.indexOf(endpoint) && /^\/?repos\//.test(endpoint))),
+      'Use literal API flags and writes.')
+    if (path === 'graphql') {
+      const fields = api.values.filter((i) => ['-f', '-F', '--field', '--raw-field'].includes(api.words[i - 1])).map((i) => api.words[i])
+      fields.push(...flags.filter((f) => /^--(raw-)?field=/.test(f)).map((f) => f.slice(f.indexOf('=') + 1)))
+      const queries = fields.filter((field) => field.split('=')[0]?.trim() === 'query')
+      requireSafe(!flags.some((f) => /^--input(=|$)/.test(f)) && endpoint === path &&
+        methods.every((m) => ['GET', 'POST'].includes(m)) && queries.length === 1 &&
+        /^query=\s*(query\b|\{)/.test(queries[0]) && !/\bmutation\b/i.test(queries[0]),
+        'Use a single literal GraphQL read query.')
+      return
+    }
     if (!writes) return
     const routine =
       /\/pulls\/\d+\/(ccr\/convert_to_draft|ccr\/comments\/\d+\/resolve|requested_reviewers|comments\/\d+\/replies)$/.test(
@@ -194,7 +209,9 @@ function check({ tool_name, tool_input: input, cwd = process.cwd() }) {
     const tool = basename(words.shift() ?? '')
     if (tool === 'cd') cwd = resolve(plain.cwd, words[0] ?? process.env.HOME)
     if (!['git', 'gh'].includes(tool)) continue
-    if (dynamic[1] || words.some((w) => ['commit', 'push', 'merge', 'pull', 'pr', 'api'].includes(w)))
+    const readOnly = words[0] === 'pr' && !dynamic[2] && ['view', 'list', 'diff', 'checks', 'status'].includes(words[1])
+    if (dynamic[1] || (tool === 'git' ? words.some((w) => ['commit', 'push', 'merge', 'pull'].includes(w)) :
+      words[0] === 'pr' && !readOnly))
       requireSafe(!dynamic.some(Boolean), 'Use literal arguments for protected commands.')
     const read = (dir, file) => {
       if (file !== '-') return readFileSync(resolve(dir, file), 'utf8')
@@ -202,7 +219,7 @@ function check({ tool_name, tool_input: input, cwd = process.cwd() }) {
       return cmd.heredoc
     }
     if (tool === 'git') gitCommand(words, plain.cwd, env, read)
-    else github(words, plain.cwd, read)
+    else github(words, plain.cwd, read, dynamic)
   }
 }
 
