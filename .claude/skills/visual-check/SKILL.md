@@ -36,7 +36,7 @@ Each step looks only at screens the owner has not approved yet. A screen's appro
 
 ## Reviews in batches
 
-A review of many screens runs in batches within the session limit in Settings, each with a fresh reviewer on the same commit, looking at every screenshot in its batch. Reviewers measure what can be measured (contrast, overlap, sizes and positions) from the pixels and judge by eye only the rest. A thing 20 px or less off its mockup, or rewrapped, is a nit.
+A review of many screens runs in batches within the session limit in Settings, each with a fresh reviewer on the same commit, looking at every screenshot in its batch. Reviewers measure what can be measured (contrast, overlap, sizes and positions) from the pixels and judge by eye only the rest. A thing 8 px or less off its mockup, or rewrapped, is a nit.
 
 ## The steps
 

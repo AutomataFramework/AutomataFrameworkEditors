@@ -421,9 +421,9 @@
     },
     {
       "file": "REVIEW.md",
-      "reason": "Mockup differences block a merge (owner card \"Should any difference from an approved mockup block a merge?\": \"Yes, always block\", 2026-12-16 18:22 UTC; step 10c's touch buttons); folded into the picture approval line, the same in all four repos, so Framework's file stays within 60 rows. Kit issue: goes upstream to mcthaydt/claude-md-kit; within 20 px (owner 2026-12-17 01:15 UTC, speed-ups)",
+      "reason": "Mockup differences block a merge (owner card \"Should any difference from an approved mockup block a merge?\": \"Yes, always block\", 2026-12-16 18:22 UTC; step 10c's touch buttons); folded into the picture approval line, the same in all four repos, so Framework's file stays within 60 rows. Kit issue: goes upstream to mcthaydt/claude-md-kit; within 8 px (owner 2026-12-17 01:15 UTC, speed-ups)",
       "adds": [
-        "- A picture beside its approved mockup, board by board, differs past 20 px only where the owner OK'd (`visual-check`)."
+        "- A picture beside its approved mockup, board by board, differs past 8 px only where the owner OK'd (`visual-check`)."
       ],
       "drops": [
         "- A changed picture has the owner's approval (`visual-check`)."
@@ -461,9 +461,9 @@
     },
     {
       "file": ".claude/skills/visual-check/SKILL.md",
-      "reason": "Speed-ups (owner 2026-12-17 01:15 UTC \"we move way too slow for this project\", then \"all, but 10a\" to the coordinator's four changes). Kit issue: goes upstream to mcthaydt/claude-md-kit; the 20 px tolerance beside a mockup",
+      "reason": "Speed-ups (owner 2026-12-17 01:15 UTC \"we move way too slow for this project\", then \"all, but 10a\" to the coordinator's four changes). Kit issue: goes upstream to mcthaydt/claude-md-kit; the 8 px tolerance beside a mockup",
       "adds": [
-        "A review of many screens runs in batches within the session limit in Settings, each with a fresh reviewer on the same commit, looking at every screenshot in its batch. Reviewers measure what can be measured (contrast, overlap, sizes and positions) from the pixels and judge by eye only the rest. A thing 20 px or less off its mockup, or rewrapped, is a nit."
+        "A review of many screens runs in batches within the session limit in Settings, each with a fresh reviewer on the same commit, looking at every screenshot in its batch. Reviewers measure what can be measured (contrast, overlap, sizes and positions) from the pixels and judge by eye only the rest. A thing 8 px or less off its mockup, or rewrapped, is a nit."
       ],
       "drops": [
         "A review of many screens runs in batches within the session limit in Settings, each with a fresh reviewer on the same commit, looking at every screenshot in its batch. Reviewers measure what can be measured (contrast, overlap, sizes and positions) from the pixels and judge by eye only the rest."
