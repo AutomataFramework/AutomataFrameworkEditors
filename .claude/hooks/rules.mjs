@@ -143,6 +143,7 @@ function github(words, cwd, read, dynamic) {
         if (!kind) return true
         if (writes || kind !== true || path === 'graphql') return false
         if (index === api.words.indexOf(endpoint)) return /^\/?repos\//.test(endpoint)
+        if (/^--(?:raw-)?field=[\w.-]+=/.test(api.words[index])) return true
         return api.values.includes(index) && ['-f', '-F', '--field', '--raw-field'].includes(api.words[index - 1])
       }),
       'Use literal API flags and writes.',

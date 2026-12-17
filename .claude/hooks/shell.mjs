@@ -14,6 +14,8 @@ export function parseShell(src) {
   const endWord = () => {
     if (word !== null) {
       if (EXPANDS.test(bare) || /\{[^}]*(,|\.\.)[^}]*\}/.test(bare)) dyn = 'split';
+      // Even in double quotes, positional and array expansions can produce zero or many arguments.
+      if (dyn && /\$(?:@|\{[^}]*@)/.test(word)) dyn = 'split';
       if (!drop) { cur.words.push(word); cur.dynamic.push(dyn); }
       drop = false;
     }
