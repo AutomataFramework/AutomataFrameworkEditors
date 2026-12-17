@@ -1,7 +1,8 @@
 # Working in Editors
 
 Follow the [Framework queue](https://github.com/AutomataFramework/AutomataFramework/blob/main/docs/superpowers/queue.md)
-for order and [Editors context](docs/superpowers/queue.md) for scope. Earlier decisions, audits and specs are historical.
+for order and [Editors context](docs/superpowers/queue.md) for scope.
+Follow [owner rules](docs/superpowers/owner-rules.md) unless a later decision supersedes them.
 
 - Keep changes focused. Agree on observable results, test changed behavior and review the diff. Use full words in names.
   Get approval for new product direction, UI mockups, dependencies, workflow or protection changes.

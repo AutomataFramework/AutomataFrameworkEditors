@@ -96,7 +96,7 @@ export function expandShort(words, dynamic, { bools, takes, longBools = [], long
     if (a === '--') { words.slice(i).forEach((_, k) => copy(i + k)); break; }
     if (a.startsWith('--')) {
       const [name, ...value] = a.split('=');
-      if (value.length && longBools.includes(name)) return null;
+      if (!longTakes.includes(name) && (!longBools.includes(name) || value.length)) return null;
       copy(i);
       if (!value.length && longTakes.includes(name) && i + 1 < words.length) valueAt(++i);
       continue;
