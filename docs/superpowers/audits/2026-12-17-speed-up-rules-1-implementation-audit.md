@@ -1,9 +1,9 @@
-**d6dba68 FAIL: 1 important**
+**6eaa5f4 PASS**
 
 - Task: one review of the owner-approved speed-up rules, the same text in Framework #252 (c21a5ff), Examples #104 (7d6318c), Editors #32 (d6dba68), Site #185 (634031a).
-- Last commit: this audit file.
-- Next step: the builder fixes I1; the same reviewer rechecks only the fix.
-- Open decisions: the mockup tolerance number (I1) needs the owner's yes.
+- Last commit: this audit file (recheck).
+- Next step: none; the builder cherry-picks this file, then ready and auto-merge.
+- Open decisions: none (8 px is the coordinator's call for "a few pixels").
 
 Reviewer: Opus 5.5, medium. Written 2026-12-17 01:26 UTC. No plan audit (owner's KEEP CI FIXES LIGHT rule).
 
@@ -39,3 +39,12 @@ Coordinator, 01:15 UTC 12-17: "raise the PR limit to 6, give small fixes one rev
 ### N2, Nit: "rewrapped" in `visual-check` is broader than the owner-rules line
 
 `visual-check` says any rewrap is a nit; owner-rules narrows it to one line more or fewer, words staying whole. Owner-rules is loaded by every session, so no harm today; match the words when the file is next touched.
+
+## Recheck at 6eaa5f4
+
+Old line 1: `**d6dba68 FAIL: 1 important**`.
+
+- I1 fixed. The fix commit changes only the number, 20 px -> 8 px, in `REVIEW.md`, `visual-check`, `differences.json` and the 2026-12-17 owner-rules line, which now also records 8 px as the coordinator's call (01:27 UTC) for the owner's "a few pixels". 8 px sits within "a few pixels", one of the two fixes the finding named. Nothing else in the diff.
+- The fix diff is byte-identical in all four repos (one md5 over its +/- lines: 43afefb2).
+- `bun test ./.claude/hooks/rules-length.test.ts ./.claude/hooks/kit-match.test.ts` at 6eaa5f4: 41 pass, 0 fail.
+- N1 and N2 stay nits for the next touch.
