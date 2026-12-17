@@ -5,7 +5,7 @@ import {
   checkLastLine,
   explain,
   findProblems,
-  pullNumber,
+  requireCompleteHistory,
   stripToolFooter,
 } from "../scripts/check-commit-authors.ts";
 
@@ -70,10 +70,10 @@ test("only the exact trailing tool footer can be removed, owner credit stays las
   expect(checkLastLine("", null)).toBeNull();
 });
 
-test("queue refs must identify a PR unambiguously", () => {
-  expect(pullNumber("42", undefined)).toBe("42");
-  for (const prefix of ["", "refs/heads/"])
-    expect(pullNumber("", prefix + "gh-readonly-queue/main/pr-7-abc123")).toBe("7");
-  for (const ref of [undefined, "main", "gh-readonly-queue/main/pr-7-xyz", "other/pr-7-abc"])
-    expect(pullNumber(undefined, ref)).toBeUndefined();
+test("missing, truncated and overlapping commit histories fail closed", () => {
+  const entry = { sha: "abc", author: OWNER, committer: OWNER, message: "Change" };
+  expect(() => requireCompleteHistory(1, [entry])).not.toThrow();
+  expect(() => requireCompleteHistory(0, [])).toThrow();
+  expect(() => requireCompleteHistory(2, [entry])).toThrow();
+  expect(() => requireCompleteHistory(2, [entry, entry])).toThrow();
 });

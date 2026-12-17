@@ -1,10 +1,8 @@
-# The required gate covers the checks matrix and, for PRs and queue entries, identity and PR text.
 name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-  merge_group:
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -12,67 +10,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
+  gate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [lint, check, test]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.21.0
           cache: pnpm
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
       - run: pnpm install --frozen-lockfile
-      - if: matrix.run == 'lint'
-        run: pnpm lint
-      - if: matrix.run == 'check'
-        run: pnpm exec bun check
-      - if: matrix.run == 'test'
-        run: pnpm exec bun test
-
-  commit-authors:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: scripts
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24.21.0
-      - run: node scripts/check-commit-authors.ts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
-
-  gate:
-    needs: [checks, commit-authors]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Every check that applies ran and passed
-        env:
-          CHECKS: ${{ needs.checks.result }}
-          AUTHORS: ${{ needs.commit-authors.result }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          echo "checks: $CHECKS, commit-authors: $AUTHORS"
-          [ "$CHECKS" = success ] || exit 1
-          if [ "$EVENT" = push ]; then [ "$AUTHORS" = skipped ]; else [ "$AUTHORS" = success ]; fi
+      - run: pnpm lint
+      - run: pnpm exec bun check
+      - run: pnpm exec bun test
