@@ -1,6 +1,6 @@
 # History
 
-> Historical record. See [working rules](../../AGENTS.md) and [Editors context](queue.md) for current guidance.
+> Historical record. See [working rules](../../AGENTS.md) and [Editors context](../queue.md) for current guidance.
 
 Closed milestones and standing permissions. Carried forward from
 `docs/superpowers/archive/2026-11-29/carry-forward.md` at the kit v8 setup.

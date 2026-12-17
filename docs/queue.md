@@ -1,10 +1,10 @@
 # Editors context
 
-The [Framework queue](https://github.com/AutomataFramework/AutomataFramework/blob/main/docs/superpowers/queue.md)
+The [Framework queue](https://github.com/AutomataFramework/AutomataFramework/blob/main/docs/queue.md)
 is the single work list. Its order is 10a, 10b, public launch of the core examples only with explicit owner approval,
 14 through 14b, Pre-15, then 3D. There is no active 2D editor work.
 
-After Framework upgrades to kit v22, follow its queue at `docs/queue.md`. See the local [owner rules](owner-rules.md) for past decisions.
+See the local [owner rules](owner-rules.md) for past decisions.
 
 ## Once Framework reaches 3D
 
