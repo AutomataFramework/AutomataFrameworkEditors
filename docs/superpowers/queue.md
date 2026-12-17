@@ -1,8 +1,24 @@
-# Queue
+# Editors context
 
-The work list, in roadmap order. The coordinator reads it on every wake and starts the next item whose wait is met whenever a writer place is free. One line per item: what it is, its lane, what it waits on, and where it stands (waiting, building, in review, merged).
+The [Framework queue](https://github.com/AutomataFramework/AutomataFramework/blob/main/docs/superpowers/queue.md)
+is the single work list. Its order is 10a, 10b, public launch of the core examples only with explicit owner approval,
+14 through 14b, Pre-15, then 3D. There is no active 2D editor work.
 
-| Item | Lane | Waits on | Status |
-|---|---|---|---|
-| Kit v8 setup: rules, hooks, CI gate, private previews behind Cloudflare Access | 2 | nothing | merged |
-| Remove the old gate Worker `automata-editors-gate` and its repo webhook | 3 | nothing (merge queue works since #11) | merged (#14) |
+## Once Framework reaches 3D
+
+Prove the shared JSON scene in Framework first. Every game feature exposed in the studio must also work entirely
+through code. Game data stays in JSON. Reserve TOML for local editor settings.
+
+Alternate between the game and the studio, one capability at a time.
+
+1. Build a playable part of the game.
+2. Identify what the creator needs to control by hand in that scene.
+3. Add just that capability to the studio.
+4. Return to the same scene, use the new control and verify the playable result. Repeat from the game.
+
+World, Characters, Feel, Sound, Story, Screens and Data are candidate workspaces in one 3D studio. In World,
+plan view, 3D view and the game camera share the same selection. Let creators place objects freely. Show the
+gap between objects so the creator can judge the distance and decide whether to move anything.
+
+Design for landscape tablets first, support PC and treat landscape phones as optional. Before the first screen
+ships, add private preview verification and document how to run it.

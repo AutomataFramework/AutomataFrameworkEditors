@@ -126,11 +126,11 @@ const CREDITS: readonly { readonly pattern: RegExp; readonly label: string }[] =
   },
 ]
 
-/** The first credit found in `text`, with the line it is on, or null. */
-function findCredit(text: string): { label: string; line: string } | null {
+/** Report only the category so CI never repeats sensitive text. */
+function findCredit(text: string): string | null {
   for (const { pattern, label } of CREDITS) {
     const line = text.split('\n').find((candidate) => pattern.test(candidate))
-    if (line !== undefined) return { label, line: line.trim() }
+    if (line !== undefined) return label
   }
   return null
 }
@@ -159,13 +159,13 @@ export function findProblems(
         problems.push({
           kind: 'identity',
           where,
-          what: `its ${role} is ${show(person)}, and Claude may not be on a commit`,
+          what: `its ${role} cannot be Claude`,
         })
       } else if (isOwner(person) && !isExactOwner(person)) {
         problems.push({
           kind: 'identity',
           where,
-          what: `its ${role} is ${show(person)}, and it must be exactly ${show(OWNER)}`,
+          what: `its ${role} must be exactly ${show(OWNER)}`,
         })
       }
     }
@@ -174,7 +174,7 @@ export function findProblems(
       problems.push({
         kind: 'credit-in-commit',
         where,
-        what: `its message has ${credit.label}: ${credit.line}`,
+        what: `its message has ${credit}`,
       })
     }
     if (namesHidden(commit.message, hidden)) {
@@ -190,7 +190,7 @@ export function findProblems(
     problems.push({
       kind: 'credit-in-text',
       where: 'the pull request',
-      what: `its title or description has ${credit.label}: ${credit.line}`,
+      what: `its title or description has ${credit}`,
     })
   }
   if (namesHidden(`${title}\n${body}`, hidden)) {
@@ -217,7 +217,7 @@ export function checkLastLine(body: string, opener: string | null): Problem | nu
   return {
     kind: 'last-line',
     where: 'the pull request',
-    what: `its description ends with "${last}", and it must end with ${CREDIT_LINE}`,
+    what: `its description must end with ${CREDIT_LINE}`,
   }
 }
 
@@ -225,25 +225,12 @@ export function checkLastLine(body: string, opener: string | null): Problem | nu
 export function explain(problems: readonly Problem[], base: string): string {
   const lines = ['This pull request cannot go in yet. Here is what is wrong:', '']
   for (const problem of problems) lines.push(`  - ${problem.where}: ${problem.what}`)
-  if (problems.some((problem) => problem.kind === 'identity')) {
+  if (problems.some(({ kind }) => kind === 'identity' || kind === 'credit-in-commit' || kind === 'name-in-commit')) {
     lines.push(
       '',
-      'To put the names right, run these three commands in your copy of the repository. They give every commit',
-      `in this pull request the name ${OWNER.name}, so use them only when every commit here is yours:`,
-      '',
-      `  git config user.name "${OWNER.name}" && git config user.email "${OWNER.email}"`,
-      `  git rebase origin/${base} --exec "git commit --amend --no-edit --reset-author"`,
-      '  git push --force-with-lease',
-    )
-  }
-  if (problems.some((problem) => problem.kind === 'credit-in-commit' || problem.kind === 'name-in-commit')) {
-    lines.push(
-      '',
-      'To take a Claude line or a name out of a commit message, run this, change "pick" to "reword" on that commit,',
-      `save, then delete the line (or write ${OWNER.name} for the name) in the message that opens, and push again:`,
-      '',
-      `  git rebase -i origin/${base}`,
-      '  git push --force-with-lease',
+      `Reapply the affected changes on a fresh branch from origin/${base}. Preserve other contributors’ authorship.`,
+      `For owner commits, use ${show(OWNER)} as author and committer. Remove private names and tool credits.`,
+      'Open a replacement pull request without rewriting the published branch.',
     )
   }
   if (problems.some((problem) => problem.kind === 'credit-in-text')) {
@@ -313,10 +300,7 @@ export function stripToolFooter(body: string): string {
 async function readCommits(repo: string, number: string, token: string): Promise<CommitInfo[]> {
   const commits: CommitInfo[] = []
   for (let page = 1; page <= 3; page++) {
-    const raw = (await get(
-      `/repos/${repo}/pulls/${number}/commits?per_page=100&page=${page}`,
-      token,
-    )) as RawCommit[]
+    const raw = (await get(`/repos/${repo}/pulls/${number}/commits?per_page=100&page=${page}`, token)) as RawCommit[]
     for (const item of raw) {
       commits.push({
         sha: item.sha,
@@ -351,31 +335,29 @@ async function withoutToolFooter(repo: string, number: string, token: string, bo
   return stripped
 }
 
-/**
- * The pull request to check. A pull request run is given its number. A merge queue run has none in its event, so the
- * number comes from the branch the queue tests on, `gh-readonly-queue/<base>/pr-<number>-<commit>`. The commit the
- * queue makes to test the merge is GitHub's and is not one of the pull request's own, so it is not checked.
- */
-export function pullNumber(prNumber: string | undefined, queueRef: string | undefined): string | undefined {
-  if (prNumber !== undefined && prNumber !== '') return prNumber
-  return queueRef?.match(/^(?:refs\/heads\/)?gh-readonly-queue\/[^/]+\/pr-(\d+)-[0-9a-f]+$/)?.[1]
+/** Reject truncated or overlapping API pages before validating or editing the description. */
+export function requireCompleteHistory(expected: number, commits: readonly CommitInfo[]): void {
+  if (!expected || commits.length !== expected || new Set(commits.map(({ sha }) => sha)).size !== expected) {
+    throw new Error('GitHub did not return the complete pull request history.')
+  }
 }
 
 /** Reads the pull request named by the environment, prints what is wrong, and fails the job if anything is. */
 async function main(): Promise<void> {
-  const { GITHUB_REPOSITORY: repo, PR_NUMBER, QUEUE_REF, GH_TOKEN: token } = process.env
-  const number = pullNumber(PR_NUMBER, QUEUE_REF)
-  if (repo === undefined || number === undefined || token === undefined) {
-    throw new Error('GITHUB_REPOSITORY, GH_TOKEN, and PR_NUMBER or a merge queue QUEUE_REF must be set.')
+  const { GITHUB_REPOSITORY: repo, PR_NUMBER: number, GH_TOKEN: token } = process.env
+  if (!repo || !number || !/^[1-9]\d*$/.test(number) || !token) {
+    throw new Error('GITHUB_REPOSITORY, GH_TOKEN, and PR_NUMBER must be set.')
   }
   const pull = (await get(`/repos/${repo}/pulls/${number}`, token)) as {
+    commits: number
     title: string
     body: string | null
     base: { ref: string }
     user: { login: string } | null
   }
-  const body = await withoutToolFooter(repo, number, token, pull.body ?? '')
   const commits = await readCommits(repo, number, token)
+  requireCompleteHistory(pull.commits, commits)
+  const body = await withoutToolFooter(repo, number, token, pull.body ?? '')
   const problems = findProblems(commits, pull.title, body)
   const lastLine = checkLastLine(body, pull.user?.login ?? null)
   if (lastLine !== null) problems.push(lastLine)
