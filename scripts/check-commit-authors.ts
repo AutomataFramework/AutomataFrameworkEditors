@@ -126,11 +126,11 @@ const CREDITS: readonly { readonly pattern: RegExp; readonly label: string }[] =
   },
 ]
 
-/** The first credit found in `text`, with the line it is on, or null. */
-function findCredit(text: string): { label: string; line: string } | null {
+/** Report only the category so CI never repeats sensitive text. */
+function findCredit(text: string): string | null {
   for (const { pattern, label } of CREDITS) {
     const line = text.split('\n').find((candidate) => pattern.test(candidate))
-    if (line !== undefined) return { label, line: line.trim() }
+    if (line !== undefined) return label
   }
   return null
 }
@@ -159,13 +159,13 @@ export function findProblems(
         problems.push({
           kind: 'identity',
           where,
-          what: `its ${role} is ${show(person)}, and Claude may not be on a commit`,
+          what: `its ${role} cannot be Claude`,
         })
       } else if (isOwner(person) && !isExactOwner(person)) {
         problems.push({
           kind: 'identity',
           where,
-          what: `its ${role} is ${show(person)}, and it must be exactly ${show(OWNER)}`,
+          what: `its ${role} must be exactly ${show(OWNER)}`,
         })
       }
     }
@@ -174,7 +174,7 @@ export function findProblems(
       problems.push({
         kind: 'credit-in-commit',
         where,
-        what: `its message has ${credit.label}: ${credit.line}`,
+        what: `its message has ${credit}`,
       })
     }
     if (namesHidden(commit.message, hidden)) {
@@ -190,7 +190,7 @@ export function findProblems(
     problems.push({
       kind: 'credit-in-text',
       where: 'the pull request',
-      what: `its title or description has ${credit.label}: ${credit.line}`,
+      what: `its title or description has ${credit}`,
     })
   }
   if (namesHidden(`${title}\n${body}`, hidden)) {
@@ -217,7 +217,7 @@ export function checkLastLine(body: string, opener: string | null): Problem | nu
   return {
     kind: 'last-line',
     where: 'the pull request',
-    what: `its description ends with "${last}", and it must end with ${CREDIT_LINE}`,
+    what: `its description must end with ${CREDIT_LINE}`,
   }
 }
 
@@ -225,25 +225,12 @@ export function checkLastLine(body: string, opener: string | null): Problem | nu
 export function explain(problems: readonly Problem[], base: string): string {
   const lines = ['This pull request cannot go in yet. Here is what is wrong:', '']
   for (const problem of problems) lines.push(`  - ${problem.where}: ${problem.what}`)
-  if (problems.some((problem) => problem.kind === 'identity')) {
+  if (problems.some(({ kind }) => kind === 'identity' || kind === 'credit-in-commit' || kind === 'name-in-commit')) {
     lines.push(
       '',
-      'To put the names right, run these three commands in your copy of the repository. They give every commit',
-      `in this pull request the name ${OWNER.name}, so use them only when every commit here is yours:`,
-      '',
-      `  git config user.name "${OWNER.name}" && git config user.email "${OWNER.email}"`,
-      `  git rebase origin/${base} --exec "git commit --amend --no-edit --reset-author"`,
-      '  git push --force-with-lease',
-    )
-  }
-  if (problems.some((problem) => problem.kind === 'credit-in-commit' || problem.kind === 'name-in-commit')) {
-    lines.push(
-      '',
-      'To take a Claude line or a name out of a commit message, run this, change "pick" to "reword" on that commit,',
-      `save, then delete the line (or write ${OWNER.name} for the name) in the message that opens, and push again:`,
-      '',
-      `  git rebase -i origin/${base}`,
-      '  git push --force-with-lease',
+      `Reapply the affected changes on a fresh branch from origin/${base}. Preserve other contributors’ authorship.`,
+      `For owner commits, use ${show(OWNER)} as author and committer. Remove private names and tool credits.`,
+      'Open a replacement pull request without rewriting the published branch.',
     )
   }
   if (problems.some((problem) => problem.kind === 'credit-in-text')) {
@@ -313,10 +300,7 @@ export function stripToolFooter(body: string): string {
 async function readCommits(repo: string, number: string, token: string): Promise<CommitInfo[]> {
   const commits: CommitInfo[] = []
   for (let page = 1; page <= 3; page++) {
-    const raw = (await get(
-      `/repos/${repo}/pulls/${number}/commits?per_page=100&page=${page}`,
-      token,
-    )) as RawCommit[]
+    const raw = (await get(`/repos/${repo}/pulls/${number}/commits?per_page=100&page=${page}`, token)) as RawCommit[]
     for (const item of raw) {
       commits.push({
         sha: item.sha,
